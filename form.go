@@ -132,7 +132,7 @@ func (m Model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "saved " + entry.Title
 			m.refreshListOn(entry.Title)
 			return m, nil
-		case "up":
+		case "up", "shift+tab":
 			f.cursor = (f.cursor - 1 + len(f.fields)) % len(f.fields)
 			cmd := f.focusCursor()
 			m.form = f
