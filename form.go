@@ -283,7 +283,7 @@ func (f formModel) View() string {
 		if i == f.cursor {
 			label = fieldSelectedStyle
 		}
-		fmt.Fprint(sb, label.Render(fmt.Sprintf("  %-14s", field.String()+":")))
+		fmt.Fprint(sb, label.Render(fmt.Sprintf("  %-16s", field.String()+":")))
 		switch field {
 		case FieldStatus:
 			fmt.Fprintln(sb, fieldValueStyle.Render(f.entry.Status.String()+" ("+f.entry.Status.Symbol()+")"))
