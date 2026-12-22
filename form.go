@@ -241,8 +241,8 @@ func (f formModel) build() (Anime, error) {
 		a.Progress = nil
 	} else {
 		progress, err := strconv.Atoi(progressStr)
-		if err != nil {
-			return Anime{}, fmt.Errorf("progress: %w", err)
+		if err != nil || progress < 0 {
+			return Anime{}, fmt.Errorf("progress must be a whole number ≥ 0, not %q", progressStr)
 		}
 		a.Progress = &progress
 	}
@@ -257,8 +257,8 @@ func (f formModel) build() (Anime, error) {
 		a.Rating = nil
 	} else {
 		r, err := strconv.ParseFloat(ratingStr, 32)
-		if err != nil {
-			return Anime{}, fmt.Errorf("rating: %w", err)
+		if err != nil || r < 0 {
+			return Anime{}, fmt.Errorf("rating must be a number ≥ 0, not %q", ratingStr)
 		}
 		rating := float32(r)
 		a.Rating = &rating

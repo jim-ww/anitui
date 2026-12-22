@@ -255,9 +255,10 @@ func parseSessions(s string) ([][]time.Time, error) {
 		dateParts := strings.Split(part, dateSep)
 		dates := make([]time.Time, len(dateParts))
 		for j, ds := range dateParts {
-			t, err := time.Parse(dateLayout, strings.TrimSpace(ds))
+			ds = strings.TrimSpace(ds)
+			t, err := time.Parse(dateLayout, ds)
 			if err != nil {
-				return nil, fmt.Errorf("date %q: %w", ds, err)
+				return nil, fmt.Errorf("invalid date %q (want YYYY-MM-DD)", ds)
 			}
 			dates[j] = t
 		}
