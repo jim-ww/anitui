@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"time"
 )
@@ -56,6 +57,27 @@ func (a Anime) TotalRewatch() int {
 		return 0
 	}
 	return len(a.WatchSessions) - 1
+}
+
+// RecordWatch returns a with day added to its current watch-through, or as
+// the first one if there's none yet. It's a no-op if day is already the most
+// recent date recorded.
+func (a Anime) RecordWatch(day time.Time) Anime {
+	day = time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, time.UTC)
+	if last := a.LastWatch(); last != nil && last.Equal(day) {
+		return a
+	}
+	sessions := make([][]time.Time, len(a.WatchSessions))
+	for i, s := range a.WatchSessions {
+		sessions[i] = slices.Clone(s)
+	}
+	if len(sessions) == 0 {
+		sessions = [][]time.Time{nil}
+	}
+	last := len(sessions) - 1
+	sessions[last] = append(sessions[last], day)
+	a.WatchSessions = sessions
+	return a
 }
 
 // airingMarker flags an entry as "actively releasing" (still airing new

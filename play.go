@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -54,7 +55,8 @@ func stepEpisode(ti textinput.Model, delta int) textinput.Model {
 	return ti
 }
 
-// handlePlayFinished applies the progress update once ani-cli exits. It's
+// handlePlayFinished records progress and today's watch date once ani-cli
+// exits, moving a planned or paused entry to watching. It's
 // called from the top-level Update regardless of mode, since the prompt has
 // already returned to modeList by the time this message arrives.
 func (m Model) handlePlayFinished(msg playFinishedMsg) Model {
@@ -68,6 +70,10 @@ func (m Model) handlePlayFinished(msg playFinishedMsg) Model {
 		return m
 	}
 	entry.Progress = &msg.ep
+	entry = entry.RecordWatch(time.Now())
+	if entry.Status == StatusPlanToWatch || entry.Status == StatusPaused {
+		entry.Status = StatusWatching
+	}
 	if _, err := m.store.Update(entry.Title, entry); err != nil {
 		m.err = fmt.Errorf("update progress: %w", err)
 		return m

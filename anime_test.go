@@ -84,3 +84,25 @@ func TestNextExpectedReleaseNoPattern(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordWatch(t *testing.T) {
+	d := func(s string) time.Time { return mustDate(t, s) }
+	today := time.Date(2026, 3, 5, 21, 30, 0, 0, time.Local)
+
+	got := Anime{}.RecordWatch(today)
+	if formatSessions(got.WatchSessions) != "2026-03-05" {
+		t.Errorf("empty: got %q", formatSessions(got.WatchSessions))
+	}
+
+	orig := Anime{WatchSessions: [][]time.Time{{d("2025-01-01")}, {d("2026-03-01")}}}
+	got = orig.RecordWatch(today)
+	if want := "2025-01-01|2026-03-01;2026-03-05"; formatSessions(got.WatchSessions) != want {
+		t.Errorf("append: got %q, want %q", formatSessions(got.WatchSessions), want)
+	}
+	if formatSessions(orig.WatchSessions) != "2025-01-01|2026-03-01" {
+		t.Errorf("original mutated: %q", formatSessions(orig.WatchSessions))
+	}
+	if again := got.RecordWatch(today); formatSessions(again.WatchSessions) != formatSessions(got.WatchSessions) {
+		t.Errorf("same day twice: got %q", formatSessions(again.WatchSessions))
+	}
+}

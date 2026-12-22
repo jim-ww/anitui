@@ -61,7 +61,7 @@ Playing an episode (`p`) shells out to [`ani-cli`](https://github.com/pystardust
 | `a` | add entry |
 | `enter`, `e` | edit entry |
 | `d` | delete entry (confirm) |
-| `p` | play episode (prompts for episode #, suggests progress+1) |
+| `p` | play episode (prompts for episode #, suggests progress+1); records progress and today's watch date |
 | `space` | set status |
 | `f` | filter by status |
 | `s` | sort (added, last watch, started, completed, rating, title) |
