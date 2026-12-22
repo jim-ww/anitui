@@ -36,7 +36,8 @@ var sortOptions = []struct {
 // sortEntries returns a sorted copy of entries; it never mutates entries.
 // Dates and ratings sort with the most-recent/highest first and missing
 // values pushed to the end; title sorts alphabetically. Added keeps the
-// insertion order entries already came in.
+// insertion order entries already came in, and ties under any other key keep
+// it too.
 func sortEntries(entries []Anime, key sortKey) []Anime {
 	sorted := slices.Clone(entries)
 	switch key {
@@ -47,11 +48,11 @@ func sortEntries(entries []Anime, key sortKey) []Anime {
 	case sortCompleted:
 		sortByDateDesc(sorted, Anime.FinishedAt)
 	case sortRating:
-		slices.SortFunc(sorted, func(a, b Anime) int {
+		slices.SortStableFunc(sorted, func(a, b Anime) int {
 			return compareRatingDesc(a.Rating, b.Rating)
 		})
 	case sortTitle:
-		slices.SortFunc(sorted, func(a, b Anime) int {
+		slices.SortStableFunc(sorted, func(a, b Anime) int {
 			return strings.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title))
 		})
 	}
@@ -59,7 +60,7 @@ func sortEntries(entries []Anime, key sortKey) []Anime {
 }
 
 func sortByDateDesc(entries []Anime, get func(Anime) *time.Time) {
-	slices.SortFunc(entries, func(a, b Anime) int {
+	slices.SortStableFunc(entries, func(a, b Anime) int {
 		da, db := get(a), get(b)
 		switch {
 		case da == nil && db == nil:
