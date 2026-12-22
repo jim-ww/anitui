@@ -123,6 +123,9 @@ func (s *Store) Update(originalTitle string, updated Anime) (Anime, error) {
 	if !found {
 		return Anime{}, ErrTitleNotFound
 	}
+	if _, j, found := s.findByTitle(updated.Title); found && j != i {
+		return Anime{}, ErrTitleAlreadyExists
+	}
 	s.snapshotForUndo()
 	s.entries[i] = updated
 	return updated, s.save()

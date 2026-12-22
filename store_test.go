@@ -53,6 +53,16 @@ func TestAddFindUpdateDelete(t *testing.T) {
 		t.Errorf("Update() missing title error = %v, want %v", err, ErrTitleNotFound)
 	}
 
+	if _, err := s.Add(Anime{Title: "Trigun"}); err != nil {
+		t.Fatalf("Add() error = %v", err)
+	}
+	if _, err := s.Update("Trigun", Anime{Title: "cowboy bebop"}); !errors.Is(err, ErrTitleAlreadyExists) {
+		t.Errorf("Update() renaming onto existing title error = %v, want %v", err, ErrTitleAlreadyExists)
+	}
+	if _, err := s.Update("Trigun", Anime{Title: "TRIGUN"}); err != nil {
+		t.Errorf("Update() changing only title case error = %v", err)
+	}
+
 	if err := s.Delete("Cowboy Bebop"); err != nil {
 		t.Fatalf("Delete() error = %v", err)
 	}
