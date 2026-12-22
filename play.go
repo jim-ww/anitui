@@ -102,6 +102,7 @@ func (m Model) updatePlayPrompt(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
+		m.err = nil
 		switch msg.String() {
 		case "esc":
 			m.mode = modeList
@@ -115,9 +116,10 @@ func (m Model) updatePlayPrompt(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.play = p
 			return m, nil
 		case "enter":
-			ep, err := strconv.Atoi(strings.TrimSpace(p.input.Value()))
-			if err != nil {
-				m.err = fmt.Errorf("episode: %w", err)
+			value := strings.TrimSpace(p.input.Value())
+			ep, err := strconv.Atoi(value)
+			if err != nil || ep < 1 {
+				m.err = fmt.Errorf("episode must be a whole number ≥ 1, not %q", value)
 				return m, nil
 			}
 			entry, err := m.store.FindByTitle(p.title)
