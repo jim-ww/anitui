@@ -11,6 +11,7 @@ const (
 	modeForm
 	modeConfirmDelete
 	modeConfirmQuit
+	modeConfirmDiscard
 	modeSelectStatus
 	modeFilterStatus
 	modeInfo
@@ -92,6 +93,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateConfirmDelete(msg)
 	case modeConfirmQuit:
 		return m.updateConfirmQuit(msg)
+	case modeConfirmDiscard:
+		return m.updateConfirmDiscard(msg)
 	case modeSelectStatus:
 		return m.updateSelectStatus(msg)
 	case modeFilterStatus:
@@ -117,6 +120,8 @@ func (m Model) View() tea.View {
 		content = m.list.View() + "\n" + warnStyle.Render("Delete \""+m.confirmTitle+"\"? [y/n]")
 	case modeConfirmQuit:
 		content = m.form.View() + "\n" + warnStyle.Render("Discard unsaved changes and quit? [y/n]")
+	case modeConfirmDiscard:
+		content = m.form.View() + "\n" + warnStyle.Render("Discard unsaved changes? [y/n]")
 	case modeSelectStatus:
 		content = overlay(m.list.View(), m.selectStatus.View(), m.width, m.height)
 	case modeFilterStatus:

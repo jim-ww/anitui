@@ -485,3 +485,19 @@ func (m Model) updateConfirmQuit(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	return m, nil
 }
+
+// updateConfirmDiscard handles the "discard unsaved form changes?" prompt
+// raised when esc is pressed on a dirty form.
+func (m Model) updateConfirmDiscard(msg tea.Msg) (tea.Model, tea.Cmd) {
+	keyMsg, ok := msg.(tea.KeyPressMsg)
+	if !ok {
+		return m, nil
+	}
+	switch keyMsg.String() {
+	case "y":
+		m.mode = modeList
+	case "n", "esc":
+		m.mode = modeForm
+	}
+	return m, nil
+}

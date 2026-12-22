@@ -102,7 +102,11 @@ func (m Model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if isKey {
 		switch keyMsg.String() {
 		case "esc":
-			m.mode = modeList
+			if f.dirty() {
+				m.mode = modeConfirmDiscard
+			} else {
+				m.mode = modeList
+			}
 			return m, nil
 		case "ctrl+s":
 			entry, err := f.build()
@@ -201,7 +205,7 @@ func lastSessionDate(value string) string {
 }
 
 // dirty reports whether any field has been changed from what the form was
-// opened with, so an abrupt quit (ctrl+c) can warn before discarding it.
+// opened with, so esc or ctrl+c can warn before discarding it.
 func (f formModel) dirty() bool {
 	for _, field := range f.fields {
 		switch field {
