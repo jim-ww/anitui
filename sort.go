@@ -118,7 +118,7 @@ func (m Model) updateSort(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "enter":
 		m.list.sortIndex = s.cursor
-		m.list = m.list.reload(m.store)
+		m.refreshList()
 		m.mode = modeList
 		return m, nil
 	case "esc":

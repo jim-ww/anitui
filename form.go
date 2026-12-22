@@ -130,7 +130,7 @@ func (m Model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.mode = modeList
 			m.status = "saved " + entry.Title
-			m.refreshList()
+			m.refreshListOn(entry.Title)
 			return m, nil
 		case "up":
 			f.cursor = (f.cursor - 1 + len(f.fields)) % len(f.fields)

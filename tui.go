@@ -156,6 +156,16 @@ func (m Model) View() tea.View {
 	return v
 }
 
+// refreshList reloads the list from the store, keeping the cursor on the
+// entry it was on, if that's still listed.
 func (m *Model) refreshList() {
-	m.list = m.list.reload(m.store)
+	selected, _ := m.list.selected()
+	m.refreshListOn(selected.Title)
+}
+
+// refreshListOn reloads the list from the store and moves the cursor to
+// title (e.g. a just-added or renamed entry), if it's listed. Otherwise the
+// cursor keeps its row position.
+func (m *Model) refreshListOn(title string) {
+	m.list = m.list.reload(m.store).highlight(title)
 }

@@ -336,6 +336,21 @@ func (m listModel) selected() (Anime, bool) {
 	return Anime{}, false
 }
 
+// highlight moves the cursor to the visible row for title, if there is one.
+// Otherwise it only clamps the cursor to the visible rows, which the table
+// itself doesn't do when a search is active.
+func (m listModel) highlight(title string) listModel {
+	rows := m.table.GetVisibleRows()
+	for i, row := range rows {
+		if t, _ := row.Data[colTitle].(string); title != "" && strings.EqualFold(t, title) {
+			m.table = m.table.WithHighlightedRow(i)
+			return m
+		}
+	}
+	m.table = m.table.WithHighlightedRow(m.table.GetHighlightedRowIndex())
+	return m
+}
+
 func (m listModel) View() string {
 	filterLabel := "all"
 	if s := statusFilters[m.filterIndex]; s != nil {
