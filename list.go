@@ -345,12 +345,12 @@ func (m listModel) View() string {
 	if m.hideRecentAiring {
 		header += dimStyle.Render("  hiding recent airing")
 	}
-	helpText := "j/k move  ctrl+u/d halfpage  ctrl+b/f page  g/G top/bottom  a add  enter/e edit  d delete  p play  space status  f filter  s sort  v dates  r hide recent airing  i info  t stats  u undo  / search  q quit"
+	// Kept to one line even on narrow terminals: a wrapped help line throws
+	// off the page-size math in resize, which assumes a fixed number of
+	// chrome rows. The full list lives in the "?" popup.
+	helpText := "a add  e edit  d delete  p play  space status  f filter  s sort  / search  ? help  q quit"
 	if m.width > 0 && m.width < narrowWidthThreshold {
-		// The full help line wraps on narrow terminals and throws off the
-		// page-size math in resize (which assumes a fixed number of chrome
-		// rows), so fall back to the essentials only.
-		helpText = "a add  enter edit  d delete  p play  f filter  q quit"
+		helpText = "a add  e edit  p play  / search  ? help  q quit"
 	}
 	help := helpStyle.Render(helpText)
 	return header + "\n" + m.table.View() + "\n" + help
@@ -427,6 +427,9 @@ func (m Model) updateList(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "t":
 			m.mode = modeStats
+			return m, nil
+		case "?":
+			m.mode = modeHelp
 			return m, nil
 		case "u":
 			undone, err := m.store.Undo()

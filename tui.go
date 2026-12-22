@@ -18,6 +18,7 @@ const (
 	modeSort
 	modeStats
 	modePlayPrompt
+	modeHelp
 )
 
 // Model is the root Bubble Tea model wiring the list and form sub-views.
@@ -107,6 +108,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateStats(msg)
 	case modePlayPrompt:
 		return m.updatePlayPrompt(msg)
+	case modeHelp:
+		return m.updateHelp(msg)
 	}
 	return m, nil
 }
@@ -134,6 +137,8 @@ func (m Model) View() tea.View {
 		content = overlay(m.list.View(), statsView(m.store.Entries(nil)), m.width, m.height)
 	case modePlayPrompt:
 		content = overlay(m.list.View(), m.play.View(), m.width, m.height)
+	case modeHelp:
+		content = overlay(m.list.View(), helpView(), m.width, m.height)
 	default:
 		content = m.list.View()
 	}

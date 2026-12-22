@@ -66,10 +66,12 @@ Playing an episode (`p`) shells out to [`ani-cli`](https://github.com/pystardust
 | `f` | filter by status |
 | `s` | sort (added, last watch, started, completed, rating, title) |
 | `v` | toggle progress/rating columns vs. watch-history columns |
+| `r` | hide actively-releasing entries whose next episode probably isn't out yet |
 | `i` | detail view (full watch history, notes) |
 | `t` | stats (counts, time watched, top favorites) |
 | `u` | undo last add/update/delete |
-| `/` | fuzzy search (matches title and notes) |
+| `/` | fuzzy search (matches title and notes; prefix a word with `'` for an exact match) |
+| `?` | help |
 | `q` | quit |
 
 ## Data
