@@ -366,6 +366,16 @@ func (m listModel) View() string {
 	if m.hideRecentAiring {
 		header += dimStyle.Render("  hiding recent airing")
 	}
+	switch {
+	case len(m.entries) > 0:
+		header += dimStyle.Render(fmt.Sprintf("  %d entries", len(m.entries)))
+	case m.hideRecentAiring:
+		header += fieldLabelStyle.Render("  nothing to show — r to show recent airing, f to change filter")
+	case m.filterIndex != 0:
+		header += fieldLabelStyle.Render("  nothing to show — f to change filter")
+	default:
+		header += fieldLabelStyle.Render("  no entries yet — press a to add one")
+	}
 	// Kept to one line even on narrow terminals: a wrapped help line throws
 	// off the page-size math in resize, which assumes a fixed number of
 	// chrome rows. The full list lives in the "?" popup.
