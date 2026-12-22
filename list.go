@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"charm.land/bubbles/v2/key"
@@ -20,11 +21,7 @@ const (
 	colLast     = "last"
 	colStarted  = "started"
 	colRewatch  = "rewatch"
-	// colNotes is never displayed (zero width, empty header) — it only
-	// exists so the fuzzy filter searches notes text too, since bubble-table
-	// matches over every filterable column's data regardless of whether
-	// that column is actually rendered.
-	colNotes = "notes"
+	colNotes    = "notes"
 )
 
 // narrowWidthThreshold is the terminal width below which the status column
@@ -71,8 +68,7 @@ func columnsFor(wide, dates bool, emit []emitField) []table.Column {
 	if wide {
 		statusCol = table.NewColumn(colStatus, "Status", 14)
 	}
-	title := table.NewFlexColumn(colTitle, "Title", 3).WithFiltered(true)
-	notes := table.NewColumn(colNotes, "", 0).WithFiltered(true)
+	title := table.NewFlexColumn(colTitle, "Title", 3)
 
 	if dates {
 		return []table.Column{
@@ -81,7 +77,6 @@ func columnsFor(wide, dates bool, emit []emitField) []table.Column {
 			table.NewColumn(colLast, "Last", 12),
 			table.NewColumn(colStarted, "Started", 12),
 			table.NewColumn(colRewatch, "RW", 4),
-			notes,
 		}
 	}
 	return []table.Column{
@@ -89,31 +84,16 @@ func columnsFor(wide, dates bool, emit []emitField) []table.Column {
 		title,
 		table.NewColumn(colProgress, "Ep", 6),
 		table.NewColumn(colRating, "Rating", 8),
-		notes,
 	}
 }
 
 // emitColumns builds exactly the requested columns, in the requested order.
-// title and notes are added back in, hidden (zero width), if the caller
-// didn't ask for them — selecting a row and fuzzy-filtering both depend on
-// those columns existing regardless of whether they're shown.
+// Selecting a row and searching read row data, not columns, so they work
+// even when title or notes aren't shown.
 func emitColumns(emit []emitField, wide bool) []table.Column {
-	cols := make([]table.Column, 0, len(emit)+2)
-	var haveTitle, haveNotes bool
-	for _, f := range emit {
-		switch f {
-		case emitTitle:
-			haveTitle = true
-		case emitNotes:
-			haveNotes = true
-		}
-		cols = append(cols, visibleColumnFor(f, wide))
-	}
-	if !haveTitle {
-		cols = append(cols, hiddenColumn(colTitle))
-	}
-	if !haveNotes {
-		cols = append(cols, hiddenColumn(colNotes))
+	cols := make([]table.Column, len(emit))
+	for i, f := range emit {
+		cols[i] = visibleColumnFor(f, wide)
 	}
 	return cols
 }
@@ -126,7 +106,7 @@ func visibleColumnFor(f emitField, wide bool) table.Column {
 		}
 		return table.NewColumn(colStatus, "St", 4)
 	case emitTitle:
-		return table.NewFlexColumn(colTitle, "Title", 3).WithFiltered(true)
+		return table.NewFlexColumn(colTitle, "Title", 3)
 	case emitProgress:
 		return table.NewColumn(colProgress, "Ep", 6)
 	case emitRating:
@@ -138,13 +118,45 @@ func visibleColumnFor(f emitField, wide bool) table.Column {
 	case emitRewatch:
 		return table.NewColumn(colRewatch, "RW", 4)
 	case emitNotes:
-		return table.NewColumn(colNotes, "Notes", 24).WithFiltered(true)
+		return table.NewColumn(colNotes, "Notes", 24)
 	}
 	panic("unreachable: invalid emitField " + f) // validated by parseEmitFields
 }
 
-func hiddenColumn(name string) table.Column {
-	return table.NewColumn(name, "", 0).WithFiltered(true)
+// searchRow is the table's filter func: a case-insensitive fuzzy match of
+// every space-separated token against the row's title and notes, whether or
+// not those columns are shown. A token starting with ' must match literally.
+func searchRow(input table.FilterFuncInput) bool {
+	title, _ := input.Row.Data[colTitle].(string)
+	notes, _ := input.Row.Data[colNotes].(string)
+	haystack := strings.ToLower(title + " " + notes)
+	for _, token := range strings.Fields(strings.ToLower(input.Filter)) {
+		if literal, ok := strings.CutPrefix(token, "'"); ok && literal != "" {
+			if !strings.Contains(haystack, literal) {
+				return false
+			}
+			continue
+		}
+		if !fuzzyContains(haystack, token) {
+			return false
+		}
+	}
+	return true
+}
+
+// fuzzyContains reports whether needle's runes all appear in haystack, in
+// order but not necessarily adjacent.
+func fuzzyContains(haystack, needle string) bool {
+	rest := []rune(needle)
+	for _, r := range haystack {
+		if len(rest) == 0 {
+			break
+		}
+		if r == rest[0] {
+			rest = rest[1:]
+		}
+	}
+	return len(rest) == 0
 }
 
 // statusFilters cycles: no filter, then each status in turn.
@@ -215,7 +227,7 @@ func newListModel(s *Store) listModel {
 		HighlightStyle(tableHighlightStyle).
 		Focused(true).
 		WithPageSize(20).
-		WithFuzzyFilter().
+		WithFilterFunc(searchRow).
 		Filtered(true).
 		WithKeyMap(keyMap)
 
@@ -257,7 +269,7 @@ func rowsFor(entries []Anime, wide bool) []table.Row {
 		data := table.RowData{
 			colStatus:   table.NewStyledCell(statusLabel, lipgloss.NewStyle().Foreground(a.Status.Color())),
 			colTitle:    a.Title,
-			colNotes:    a.Notes,
+			colNotes:    a.NotesText(),
 			colProgress: progressLabel(a.Progress),
 			colRating:   ratingLabel(a.Rating),
 			colLast:     dateLabel(a.LastWatch()),
