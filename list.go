@@ -307,9 +307,15 @@ func dateLabel(t *time.Time) string {
 	return t.Format(DateDisplayFormat)
 }
 
+// listChromeRows is how many screen rows the list view uses besides table
+// rows: the header line, the table's top border, column header and
+// separator, its footer separator, footer and bottom border, the help line,
+// and one line for a status message, error or confirmation prompt.
+const listChromeRows = 9
+
 func (m listModel) resize(width, height int) listModel {
 	m.width = width
-	m.table = m.table.WithTargetWidth(width).WithPageSize(max(1, height-6))
+	m.table = m.table.WithTargetWidth(width).WithPageSize(max(1, height-listChromeRows))
 	// entries is nil on the very first resize (before any reload), which is
 	// fine: reload() runs right after and rebuilds anyway.
 	if m.entries != nil {
