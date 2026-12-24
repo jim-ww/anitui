@@ -101,13 +101,9 @@ func (m *Model) updateSort(k string) {
 }
 
 func (s sortModel) lines() []line {
-	ls := []line{{{titleStyle, "Sort by"}}}
+	var ls []line
 	for i, opt := range sortOptions {
-		style := fieldLabelStyle
-		if i == s.cursor {
-			style = pickStyle(fg(1), true)
-		}
-		ls = append(ls, line{{style, "  " + opt.label}})
+		ls = append(ls, pickLine(i == s.cursor, line{{valueStyle, opt.label}}))
 	}
-	return append(ls, line{{helpStyle, "↑/↓ move  enter apply  esc cancel"}})
+	return append(ls, nil, hints("enter", "apply", "esc", "cancel"))
 }

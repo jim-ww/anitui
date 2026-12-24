@@ -24,12 +24,16 @@ func (m *Model) pick(k string, cursor *int, n int) bool {
 	return false
 }
 
-// pickStyle highlights the option under the cursor.
-func pickStyle(st tcell.Style, selected bool) tcell.Style {
-	if selected {
-		return st.Bold(true).Underline(true)
+// pickLine renders a popup option, highlighted if it's under the cursor.
+func pickLine(selected bool, l line) line {
+	if !selected {
+		return append(line{{tcell.StyleDefault, "  "}}, l...)
 	}
-	return st
+	out := line{{keyStyle.Background(selectedBg), "› "}}
+	for _, s := range l {
+		out = append(out, seg{s.st.Background(selectedBg).Bold(true), s.text})
+	}
+	return append(out, seg{tcell.StyleDefault.Background(selectedBg), " "})
 }
 
 // selectStatusModel is a small popup for picking a new Status for one entry.
@@ -68,10 +72,9 @@ func (m *Model) updateSelectStatus(k string) {
 }
 
 func (s selectStatusModel) lines() []line {
-	ls := []line{{{titleStyle, "Status: " + s.title}}}
+	ls := []line{{{titleStyle, s.title}}, nil}
 	for i, st := range s.options {
-		style := pickStyle(tcell.StyleDefault.Foreground(st.Color()), i == s.cursor)
-		ls = append(ls, line{{style, "  " + st.Symbol() + " " + st.String()}})
+		ls = append(ls, pickLine(i == s.cursor, line{{tcell.StyleDefault.Foreground(st.Color()), st.Symbol() + " " + st.String()}}))
 	}
-	return append(ls, line{{helpStyle, "↑/↓ move  enter select  esc cancel"}})
+	return append(ls, nil, hints("enter", "set", "esc", "cancel"))
 }

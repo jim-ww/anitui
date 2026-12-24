@@ -45,17 +45,12 @@ func stepEpisode(in *input, delta int) {
 	in.set(strconv.Itoa(max(1, ep+delta)))
 }
 
-// handlePlayFinished records progress and today's watch date once ani-cli
-// exits, moving a planned or paused entry to watching.
-func (m *Model) handlePlayFinished(title string, ep int, err error) {
-	if err != nil {
-		m.err = fmt.Errorf("play: %w", err)
-		return
-	}
+// recordEpisode marks episode ep of title as watched today, moving a
+// planned or paused entry to watching.
+func (m *Model) recordEpisode(title string, ep int) error {
 	entry, err := m.store.FindByTitle(title)
 	if err != nil {
-		m.err = fmt.Errorf("play: %w", err)
-		return
+		return err
 	}
 	entry.Progress = &ep
 	entry = entry.RecordWatch(time.Now())
@@ -63,11 +58,50 @@ func (m *Model) handlePlayFinished(title string, ep int, err error) {
 		entry.Status = StatusWatching
 	}
 	if _, err := m.store.Update(entry.Title, entry); err != nil {
-		m.err = fmt.Errorf("update progress: %w", err)
+		return err
+	}
+	m.refreshList()
+	return nil
+}
+
+// handlePlayFinished records the episode once ani-cli exits.
+func (m *Model) handlePlayFinished(title string, ep int, err error) {
+	if err == nil {
+		err = m.recordEpisode(title, ep)
+	}
+	if err != nil {
+		m.err = fmt.Errorf("play: %w", err)
+		return
+	}
+	m.status = fmt.Sprintf("watched episode %d of %s · u to undo", ep, title)
+}
+
+// watched marks the next episode of a as watched today, without playing it.
+func (m *Model) watched(a Anime) {
+	ep := 1
+	if a.Progress != nil {
+		ep = *a.Progress + 1
+	}
+	if err := m.recordEpisode(a.Title, ep); err != nil {
+		m.err = err
+		return
+	}
+	m.status = fmt.Sprintf("%s: episode %d watched · u to undo", a.Title, ep)
+}
+
+// unwatched steps a's progress back one episode, leaving watch dates alone.
+func (m *Model) unwatched(a Anime) {
+	if a.Progress == nil || *a.Progress == 0 {
+		return
+	}
+	ep := *a.Progress - 1
+	a.Progress = &ep
+	if _, err := m.store.Update(a.Title, a); err != nil {
+		m.err = err
 		return
 	}
 	m.refreshList()
-	m.status = fmt.Sprintf("played episode %d of %s", ep, entry.Title)
+	m.status = fmt.Sprintf("%s: back to episode %d", a.Title, ep)
 }
 
 // playInline hands the terminal over to ani-cli until it exits.
@@ -136,11 +170,12 @@ func (m *Model) updatePlayPrompt(k string) {
 }
 
 func (p playPromptModel) lines() []line {
+	ep := p.input.segs(tcell.StyleDefault.Bold(true), true, 0)
 	return []line{
-		{{titleStyle, "Play " + p.title}},
+		{{titleStyle, p.title}},
 		nil,
-		append(line{{fieldLabelStyle, "episode: "}}, p.input.segs(tcell.StyleDefault, true)...),
+		append(append(line{{labelStyle, "episode  "}, {dimStyle, "‹ "}}, ep...), seg{dimStyle, " ›"}),
 		nil,
-		{{helpStyle, "enter play  ←/→ episode  esc cancel"}},
+		hints("enter", "play", "←/→", "episode", "esc", "cancel"),
 	}
 }

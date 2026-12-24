@@ -73,14 +73,24 @@ func (in *input) insert(r rune) {
 	in.pos++
 }
 
-// segs renders the input, with a block cursor if it's focused.
-func (in input) segs(st tcell.Style, focused bool) line {
+// segs renders the input within width columns (0 for unlimited),
+// scrolled to keep the cursor in view, with a block cursor if it's focused.
+func (in input) segs(st tcell.Style, focused bool, width int) line {
+	text, pos := in.text, in.pos
+	if width > 0 {
+		start := 0
+		if focused && pos >= width {
+			start = pos - width + 1
+		}
+		text = text[start:min(len(text), start+width)]
+		pos -= start
+	}
 	if !focused {
-		return line{{st, string(in.text)}}
+		return line{{st, string(text)}}
 	}
 	cur, after := " ", ""
-	if in.pos < len(in.text) {
-		cur, after = string(in.text[in.pos]), string(in.text[in.pos+1:])
+	if pos < len(text) {
+		cur, after = string(text[pos]), string(text[pos+1:])
 	}
-	return line{{st, string(in.text[:in.pos])}, {st.Reverse(true), cur}, {st, after}}
+	return line{{st, string(text[:pos])}, {st.Reverse(true), cur}, {st, after}}
 }

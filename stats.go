@@ -3,6 +3,9 @@ package main
 import (
 	"fmt"
 	"slices"
+	"strings"
+
+	"github.com/gdamore/tcell/v3"
 )
 
 // avgEpisodeMinutes is a rough average episode length, used only to turn
@@ -31,34 +34,47 @@ func statsLines(entries []Anime) []line {
 		}
 	}
 
-	ls := []line{
-		{{titleStyle, "Stats"}},
-		nil,
-		field("total:      ", fmt.Sprint(len(entries))),
+	maxCount := 1
+	for _, n := range counts {
+		maxCount = max(maxCount, n)
 	}
+	row := func(label string, value ...seg) line {
+		return append(line{{labelStyle, fmt.Sprintf("%-14s", label)}}, value...)
+	}
+	ls := []line{row("total", seg{valueStyle.Bold(true), fmt.Sprint(len(entries))}), nil}
 	for _, s := range StatusList() {
-		if counts[s] > 0 {
-			ls = append(ls, field(fmt.Sprintf("%-12s", s.String()+":"), fmt.Sprint(counts[s])))
+		st := tcell.StyleDefault.Foreground(s.Color())
+		bar := strings.Repeat("█", counts[s]*20/maxCount)
+		if counts[s] > 0 && bar == "" {
+			bar = "▏"
 		}
+		ls = append(ls, line{
+			{st, s.Symbol() + " "},
+			{valueStyle, fmt.Sprintf("%-14s%4d  ", s.String(), counts[s])},
+			{st, bar},
+		})
 	}
 	avgRating := "–"
 	if ratedCount > 0 {
-		avgRating = fmt.Sprintf("%.2f (%d rated)", ratingSum/float64(ratedCount), ratedCount)
+		avgRating = fmt.Sprintf("%.2f", ratingSum/float64(ratedCount))
 	}
 	ls = append(ls,
 		nil,
-		field("episodes:   ", fmt.Sprint(totalEpisodes)),
-		field("time watched:", fmt.Sprintf("~%.1fh", float64(totalEpisodes*avgEpisodeMinutes)/60)),
-		field("rewatches:  ", fmt.Sprint(totalRewatches)),
-		field("avg rating: ", avgRating),
+		row("episodes", seg{valueStyle, fmt.Sprint(totalEpisodes)}, seg{dimStyle, fmt.Sprintf("  ~%.0fh", float64(totalEpisodes*avgEpisodeMinutes)/60)}),
+		row("rewatches", seg{valueStyle, fmt.Sprint(totalRewatches)}),
+		row("avg rating", seg{ratingStyle, avgRating}, seg{dimStyle, fmt.Sprintf("  %d rated", ratedCount)}),
 	)
 	if favorites := topFavorites(entries, 5); len(favorites) > 0 {
-		ls = append(ls, nil, line{{fieldLabelStyle, "top favorites:"}})
-		for i, a := range favorites {
-			ls = append(ls, line{{fieldValueStyle, fmt.Sprintf("  %d. %s (%.1f, %dx rewatch)", i+1, a.Title, *a.Rating, a.TotalRewatch())}})
+		ls = append(ls, nil, line{{labelStyle, "favorites"}})
+		for _, a := range favorites {
+			l := line{{ratingStyle, fmt.Sprintf("  %4.1f  ", *a.Rating)}, {valueStyle, a.Title}}
+			if n := a.TotalRewatch(); n > 0 {
+				l = append(l, seg{dimStyle, fmt.Sprintf("  %d× rewatched", n)})
+			}
+			ls = append(ls, l)
 		}
 	}
-	return append(ls, nil, line{{helpStyle, "any key to close"}})
+	return append(ls, nil, line{{dimStyle, "any key to close"}})
 }
 
 // topFavorites returns the n highest-rated entries, ranked by rating first

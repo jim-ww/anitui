@@ -10,17 +10,24 @@ func fg(c int) tcell.Style {
 }
 
 var (
-	titleStyle = fg(14).Bold(true)
-	dimStyle   = fg(8)
-	warnStyle  = fg(1).Bold(true)
-	helpStyle  = fg(8)
+	accent = color.PaletteColor(14)
 
-	fieldLabelStyle    = fg(3)
-	fieldSelectedStyle = fg(1).Bold(true)
-	fieldValueStyle    = fg(2)
+	brandStyle  = tcell.StyleDefault.Foreground(color.PaletteColor(0)).Background(accent).Bold(true)
+	titleStyle  = fg(14).Bold(true)
+	dimStyle    = fg(8)
+	warnStyle   = fg(1).Bold(true)
+	okStyle     = fg(2)
+	keyStyle    = fg(14)
+	borderStyle = fg(8)
 
-	tableHeaderStyle    = fg(14).Bold(true)
-	tableHighlightStyle = fg(0).Background(color.PaletteColor(14))
+	backdropStyle = fg(238)
 
-	popupBorderStyle = fg(14)
+	labelStyle     = fg(8)
+	valueStyle     = tcell.StyleDefault
+	ratingStyle    = fg(3)
+	fieldWarnStyle = fg(3)
+
+	// selectedBg marks the cursor row and the focused form field.
+	selectedBg = color.PaletteColor(236)
+	fieldBg    = color.PaletteColor(235)
 )

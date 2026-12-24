@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/clipperhouse/displaywidth"
@@ -16,7 +17,6 @@ const (
 	modeConfirmQuit
 	modeConfirmDiscard
 	modeSelectStatus
-	modeFilterStatus
 	modeInfo
 	modeSort
 	modeStats
@@ -33,8 +33,6 @@ type Model struct {
 	list         listModel
 	form         formModel
 	selectStatus selectStatusModel
-	filterStatus filterStatusModel
-	info         Anime
 	sort         sortModel
 	play         playPromptModel
 
@@ -46,14 +44,19 @@ type Model struct {
 	quit             bool
 
 	width, height int
+	// tabHits maps header tab screen columns to status filter indices, for
+	// mouse clicks.
+	tabHits []tabHit
+	// mouseDown suppresses repeated click handling while a button is held.
+	mouseDown bool
 }
+
+type tabHit struct{ x0, x1, index int }
 
 // newModel builds the root model, seeded with the given initial status
 // filter index (see statusFilterIndex), sort index (see sortOptionIndex),
 // dates-column toggle, hide-recently-aired toggle, custom column list
-// (see parseEmitFields), and external-terminal toggle — the same state
-// "f"/"s"/"v"/"r" change at runtime (emitFields and externalTerminal aside,
-// which have no runtime toggle), settable up front via flags.
+// (see parseEmitFields), and external-terminal toggle.
 func newModel(s *Store, filterIndex, sortIndex int, dates, hideRecentAiring bool, emitFields []emitField, externalTerminal bool) *Model {
 	m := &Model{store: s, mode: modeList, externalTerminal: externalTerminal}
 	m.list = listModel{
@@ -62,7 +65,7 @@ func newModel(s *Store, filterIndex, sortIndex int, dates, hideRecentAiring bool
 		dates:            dates,
 		hideRecentAiring: hideRecentAiring,
 		emitFields:       emitFields,
-		pageSize:         20,
+		height:           20,
 	}
 	m.list.reload(s)
 	return m
@@ -78,9 +81,9 @@ func (m *Model) run() error {
 		return err
 	}
 	defer scr.Fini()
+	scr.EnableMouse()
 	m.scr = scr
 	m.width, m.height = scr.Size()
-	m.list.resize(m.width, m.height)
 	for !m.quit {
 		m.draw()
 		m.handle(<-scr.EventQ())
@@ -92,7 +95,6 @@ func (m *Model) handle(ev tcell.Event) {
 	switch ev := ev.(type) {
 	case *tcell.EventResize:
 		m.width, m.height = ev.Size()
-		m.list.resize(m.width, m.height)
 		if m.scr != nil {
 			m.scr.Sync()
 		}
@@ -100,6 +102,8 @@ func (m *Model) handle(ev tcell.Event) {
 		m.handlePlayFinished(ev.title, ev.ep, ev.err)
 	case *tcell.EventKey:
 		m.handleKey(keyName(ev))
+	case *tcell.EventMouse:
+		m.handleMouse(ev)
 	}
 }
 
@@ -125,8 +129,6 @@ func (m *Model) handleKey(k string) {
 		m.confirm(k, func() { m.mode = modeList }, modeForm)
 	case modeSelectStatus:
 		m.updateSelectStatus(k)
-	case modeFilterStatus:
-		m.updateFilterStatus(k)
 	case modeSort:
 		m.updateSort(k)
 	case modePlayPrompt:
@@ -134,6 +136,37 @@ func (m *Model) handleKey(k string) {
 	case modeInfo, modeStats, modeHelp:
 		// Read-only popups: any key closes them.
 		m.mode = modeList
+	}
+}
+
+func (m *Model) handleMouse(ev *tcell.EventMouse) {
+	btn := ev.Buttons()
+	x, y := ev.Position()
+	pressed := btn&tcell.Button1 != 0
+	click := pressed && !m.mouseDown
+	m.mouseDown = pressed
+	if m.mode != modeList {
+		if click && m.mode != modeForm && m.mode != modeConfirmQuit && m.mode != modeConfirmDiscard {
+			m.mode = modeList // clicking anywhere closes a popup
+		}
+		return
+	}
+	l := &m.list
+	switch {
+	case btn&tcell.WheelUp != 0:
+		l.moveTo(l.cursor - 3)
+	case btn&tcell.WheelDown != 0:
+		l.moveTo(l.cursor + 3)
+	case click && y == 0:
+		for _, h := range m.tabHits {
+			if x >= h.x0 && x < h.x1 {
+				m.setFilter(h.index)
+			}
+		}
+	case click && y >= listTop && y < listTop+l.height:
+		if i := l.offset + y - listTop; i < len(l.visible) {
+			l.cursor = i
+		}
 	}
 }
 
@@ -152,7 +185,7 @@ func (m *Model) updateConfirmDelete(k string) {
 		if err := m.store.Delete(m.confirmTitle); err != nil {
 			m.err = err
 		} else {
-			m.status = "deleted " + m.confirmTitle
+			m.status = "deleted " + m.confirmTitle + " · u to undo"
 			m.refreshList()
 		}
 		m.mode = modeList
@@ -161,50 +194,78 @@ func (m *Model) updateConfirmDelete(k string) {
 
 func (m *Model) draw() {
 	m.scr.Clear()
-	var y int
+	m.drawList()
+	m.drawStatusBar()
+	if m.mode != modeList && m.mode != modeConfirmDelete {
+		m.dimScreen()
+	}
+
 	switch m.mode {
 	case modeForm, modeConfirmQuit, modeConfirmDiscard:
-		y = m.drawLines(0, 0, m.form.lines())
-	case modeInfo:
-		y = m.drawLines(0, 0, infoLines(m.info))
-	default:
-		y = m.drawList()
-	}
-
-	prompt := ""
-	switch m.mode {
-	case modeConfirmDelete:
-		prompt = "Delete \"" + m.confirmTitle + "\"? [y/n]"
-	case modeConfirmQuit:
-		prompt = "Discard unsaved changes and quit? [y/n]"
-	case modeConfirmDiscard:
-		prompt = "Discard unsaved changes? [y/n]"
-	}
-	if prompt != "" {
-		y = m.drawLines(0, y, []line{{{warnStyle, prompt}}})
-	}
-	if m.status != "" {
-		y = m.drawLines(0, y, []line{{{dimStyle, m.status}}})
-	}
-	if m.err != nil {
-		m.drawLines(0, y, []line{{{warnStyle, m.err.Error()}}})
-	}
-
-	switch m.mode {
+		m.drawForm()
 	case modeSelectStatus:
-		m.popup(m.selectStatus.lines())
-	case modeFilterStatus:
-		m.popup(m.filterStatus.lines())
+		m.popup("Set status", m.selectStatus.lines())
 	case modeSort:
-		m.popup(m.sort.lines())
+		m.popup("Sort by", m.sort.lines())
 	case modeStats:
-		m.popup(statsLines(m.store.Entries(nil)))
+		m.popup("Stats", statsLines(m.store.Entries(nil)))
 	case modePlayPrompt:
-		m.popup(m.play.lines())
+		m.popup("Play", m.play.lines())
 	case modeHelp:
-		m.popup(helpLines())
+		m.popup("Keys", helpLines(m.width-8))
+	case modeInfo:
+		if a, ok := m.list.selected(); ok {
+			m.popup("Details", append(detailLines(a, min(70, m.width-6)), nil, line{{dimStyle, "any key to close"}}))
+		}
 	}
 	m.scr.Show()
+}
+
+// drawStatusBar draws the bottom line: a prompt, error or message on the
+// left (falling back to key hints), and the cursor position on the right.
+func (m *Model) drawStatusBar() {
+	y := m.height - 1
+	var left line
+	switch {
+	case m.mode == modeConfirmDelete:
+		left = line{{warnStyle, "delete \"" + m.confirmTitle + "\"?"}, {keyStyle, " y"}, {dimStyle, "/"}, {keyStyle, "n"}}
+	case m.mode == modeConfirmQuit:
+		left = line{{warnStyle, "discard changes and quit?"}, {keyStyle, " y"}, {dimStyle, "/"}, {keyStyle, "n"}}
+	case m.mode == modeConfirmDiscard:
+		left = line{{warnStyle, "discard changes?"}, {keyStyle, " y"}, {dimStyle, "/"}, {keyStyle, "n"}}
+	case m.err != nil:
+		left = line{{warnStyle, m.err.Error()}}
+	case m.status != "":
+		left = line{{okStyle, m.status}}
+	case m.mode == modeForm:
+		left = hints("tab", "next field", "ctrl+s", "save", "esc", "cancel")
+	case m.list.searching:
+		left = hints("enter", "keep filter", "esc", "clear")
+	case len(m.list.visible) == 0:
+		left = hints("a", "add", "←/→", "tab", "?", "help", "q", "quit")
+	case m.width < narrowWidth:
+		left = hints("p", "play", "+", "watched ep", "/", "search", "?", "help")
+	default:
+		left = hints("enter", "edit", "p", "play", "+", "watched ep", "space", "status", "/", "search", "?", "help")
+	}
+	right := line{}
+	if n := len(m.list.visible); n > 0 {
+		right = line{{dimStyle, strconv.Itoa(m.list.cursor+1) + "/" + strconv.Itoa(n) + " "}}
+	}
+	m.drawLine(1, y, m.width-right.width()-1, left)
+	m.drawLine(m.width-right.width(), y, m.width, right)
+}
+
+// hints renders key/description pairs for the status bar.
+func hints(pairs ...string) line {
+	var l line
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if i > 0 {
+			l = append(l, seg{dimStyle, "  "})
+		}
+		l = append(l, seg{keyStyle, pairs[i]}, seg{dimStyle, " " + pairs[i+1]})
+	}
+	return l
 }
 
 // refreshList reloads the list from the store, keeping the cursor on the
@@ -312,42 +373,101 @@ func (m *Model) put(x, y, maxX int, st tcell.Style, text string) int {
 	return x
 }
 
-// drawLines draws lines starting at (x, y), clipped to the screen, and
-// returns the row after the last one.
-func (m *Model) drawLines(x, y int, lines []line) int {
-	return m.drawLinesIn(x, y, m.width, lines)
+func (m *Model) drawLine(x, y, maxX int, l line) int {
+	for _, s := range l {
+		x = m.put(x, y, maxX, s.st, s.text)
+	}
+	return x
 }
 
-func (m *Model) drawLinesIn(x, y, maxX int, lines []line) int {
+// drawLines draws lines from (x, y) within maxX/maxY and returns the row
+// after the last one.
+func (m *Model) drawLines(x, y, maxX, maxY int, lines []line) int {
 	for _, l := range lines {
-		cx := x
-		for _, s := range l {
-			cx = m.put(cx, y, maxX, s.st, s.text)
+		if y >= maxY {
+			break
 		}
+		m.drawLine(x, y, maxX, l)
 		y++
 	}
 	return y
 }
 
-// popup draws lines in a bordered box centered on the screen, over whatever
+// dimScreen fades everything drawn so far, as a backdrop for a popup.
+func (m *Model) dimScreen() {
+	for y := range m.height - 1 {
+		for x := 0; x < m.width; {
+			str, _, w := m.scr.Get(x, y)
+			if str != "" && str != " " {
+				m.scr.Put(x, y, str, backdropStyle)
+			}
+			x += max(1, w)
+		}
+	}
+}
+
+// box draws an empty bordered box with title in its top border.
+func (m *Model) box(x, y, w, h int, title string) {
+	m.scr.FillArea(x, y, w, h, ' ', tcell.StyleDefault)
+	bar := strings.Repeat("─", max(0, w-2))
+	m.put(x, y, x+w, borderStyle, "╭"+bar+"╮")
+	m.put(x, y+h-1, x+w, borderStyle, "╰"+bar+"╯")
+	for i := 1; i < h-1; i++ {
+		m.put(x, y+i, x+1, borderStyle, "│")
+		m.put(x+w-1, y+i, x+w, borderStyle, "│")
+	}
+	if title != "" {
+		m.put(x+2, y, x+w-2, titleStyle, " "+title+" ")
+	}
+}
+
+// popup draws lines in a titled box centered on the screen, over whatever
 // is already drawn there, clamped to the screen size.
-func (m *Model) popup(lines []line) {
-	w := 0
+func (m *Model) popup(title string, lines []line) {
+	w := displaywidth.String(title) + 2
 	for _, l := range lines {
 		w = max(w, l.width())
 	}
-	w = max(1, min(w, m.width-4))
-	lines = lines[:max(0, min(len(lines), m.height-2))]
-	bw, bh := w+4, len(lines)+2
-	x, y := max(0, (m.width-bw)/2), max(0, (m.height-bh)/2)
-
-	m.scr.FillArea(x, y, bw, bh, ' ', tcell.StyleDefault)
-	bar := strings.Repeat("─", bw-2)
-	m.put(x, y, x+bw, popupBorderStyle, "╭"+bar+"╮")
-	m.put(x, y+bh-1, x+bw, popupBorderStyle, "╰"+bar+"╯")
-	for i := 1; i < bh-1; i++ {
-		m.put(x, y+i, x+1, popupBorderStyle, "│")
-		m.put(x+bw-1, y+i, x+bw, popupBorderStyle, "│")
+	w = max(1, min(w, m.width-6))
+	pad := 1 // blank row above and below the content, if there's room
+	if len(lines)+4 > m.height {
+		pad = 0
 	}
-	m.drawLinesIn(x+2, y+1, x+2+w, lines)
+	h := min(len(lines), m.height-2-2*pad)
+	bw, bh := w+6, h+2+2*pad
+	x, y := max(0, (m.width-bw)/2), max(0, (m.height-bh)/2)
+	m.box(x, y, bw, bh, title)
+	m.drawLines(x+3, y+1+pad, x+3+w, y+1+pad+h, lines)
+}
+
+// wrap breaks text into lines at most width columns wide, at spaces where
+// possible.
+func wrap(text string, width int) []string {
+	width = max(1, width)
+	var out []string
+	for _, para := range strings.Split(text, "\n") {
+		cur := ""
+		for _, word := range strings.Fields(para) {
+			for displaywidth.String(word) > width {
+				if cur != "" {
+					out, cur = append(out, cur), ""
+				}
+				head := displaywidth.TruncateString(word, width, "")
+				if head == "" {
+					head = string([]rune(word)[:1])
+				}
+				out, word = append(out, head), word[len(head):]
+			}
+			switch {
+			case cur == "":
+				cur = word
+			case displaywidth.String(cur)+1+displaywidth.String(word) <= width:
+				cur += " " + word
+			default:
+				out, cur = append(out, cur), word
+			}
+		}
+		out = append(out, cur)
+	}
+	return out
 }

@@ -6,10 +6,10 @@ A terminal anime watch-list. Flat CSV storage, single static binary, no server.
 
 ## Features
 
-- Full-screen table with fuzzy search, status filtering, and sorting (added, last watch, started, completed, rating, title)
+- Status tabs with counts, fuzzy search, and sorting (added, last watch, started, completed, rating, title)
+- One-key episode tracking (`+`), with a details pane showing watch history and the next expected episode of airing shows
 - Status changes, deletion, and updates all support undo
 - Play an episode straight from the list via `ani-cli`, with episode number suggested from progress
-- Per-anime detail view: full watch history, notes, completed date
 - Stats view: totals per status, approximate time watched, top-rated favorites
 
 ## Installation
@@ -55,24 +55,31 @@ Playing an episode (`p`) shells out to [`ani-cli`](https://github.com/pystardust
 | Key | Action |
 |---|---|
 | `j`/`k`, `↑`/`↓` | move |
-| `ctrl+u`/`ctrl+d` | half-page up/down |
-| `ctrl+b`/`ctrl+f` | page up/down |
 | `g`/`G` | top/bottom |
+| `ctrl+d`/`ctrl+u` | half page down/up |
+| `ctrl+f`/`ctrl+b` | page down/up |
+| `h`/`l`, `←`/`→`, `tab` | previous/next status tab |
+| `1`–`7` | jump to status tab |
+| `/` | fuzzy search title and notes (prefix a word with `'` for an exact match); `esc` clears |
+| `+` | mark the next episode watched today (planned/paused entries move to watching) |
+| `-` | step progress back one episode |
+| `p` | play an episode with `ani-cli` (suggests the next one); records progress and today's date |
+| `space` | set status |
 | `a` | add entry |
 | `enter`, `e` | edit entry |
 | `d` | delete entry (confirm) |
-| `p` | play episode (prompts for episode #, suggests progress+1); records progress and today's watch date |
-| `space` | set status |
-| `f` | filter by status |
+| `u` | undo last change |
 | `s` | sort (added, last watch, started, completed, rating, title) |
-| `v` | toggle progress/rating columns vs. watch-history columns |
-| `r` | hide actively-releasing entries whose next episode probably isn't out yet |
-| `i` | detail view (full watch history, notes) |
-| `t` | stats (counts, time watched, top favorites) |
-| `u` | undo last add/update/delete |
-| `/` | fuzzy search (matches title and notes; prefix a word with `'` for an exact match) |
+| `v` | toggle watch-history columns |
+| `r` | hide airing shows whose next episode probably isn't out yet |
+| `i` | toggle the details pane (details popup on narrow terminals) |
+| `t` | stats |
 | `?` | help |
 | `q` | quit |
+
+In the edit form: `tab`/`↑`/`↓` move between fields, `enter` goes to the next field (and saves on the last one), `ctrl+s` saves, `ctrl+t` adds today to the watch dates, `esc` cancels.
+
+The mouse works too: click a row to select it, click a tab to switch, scroll to move.
 
 ## Data
 

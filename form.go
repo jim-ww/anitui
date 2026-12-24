@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -78,21 +79,13 @@ func (m *Model) updateForm(k string) {
 			m.mode = modeList
 		}
 	case "ctrl+s":
-		entry, err := f.build()
-		if err == nil {
-			if f.isNew {
-				_, err = m.store.Add(entry)
-			} else {
-				_, err = m.store.Update(f.origTitle, entry)
-			}
+		m.saveForm()
+	case "enter":
+		if f.cursor == len(f.fields)-1 {
+			m.saveForm()
+		} else {
+			f.cursor++
 		}
-		if err != nil {
-			f.err = err
-			return
-		}
-		m.mode = modeList
-		m.status = "saved " + entry.Title
-		m.refreshListOn(entry.Title)
 	case "up", "shift+tab":
 		f.cursor = (f.cursor - 1 + len(f.fields)) % len(f.fields)
 	case "down", "tab":
@@ -101,16 +94,17 @@ func (m *Model) updateForm(k string) {
 		in := f.inputs[FieldWatchSessions]
 		in.set(appendToday(in.value(), f.entry.Status == StatusCompleted))
 	default:
+		f.err = nil
 		switch field {
 		case FieldStatus:
 			switch k {
-			case "left":
+			case "left", "h":
 				f.entry.Status = f.entry.Status.Prev()
-			case "right":
+			case "right", "l", "space":
 				f.entry.Status = f.entry.Status.Next()
 			}
 		case FieldReleasing:
-			if k == "left" || k == "right" {
+			if k == "left" || k == "right" || k == "space" || k == "h" || k == "l" {
 				f.entry.Notes = withActivelyReleasing(f.entry.Notes, !f.entry.ActivelyReleasing())
 			}
 		default:
@@ -118,6 +112,52 @@ func (m *Model) updateForm(k string) {
 		}
 	}
 }
+
+func (m *Model) saveForm() {
+	f := &m.form
+	entry, err := f.build()
+	if err == nil {
+		if f.isNew {
+			_, err = m.store.Add(entry)
+		} else {
+			_, err = m.store.Update(f.origTitle, entry)
+		}
+	}
+	if err != nil {
+		f.err = err
+		var fe fieldError
+		if errors.As(err, &fe) {
+			f.cursor = slices.Index(f.fields, fe.field)
+		}
+		return
+	}
+	m.mode = modeList
+	m.status = "saved " + entry.Title
+	m.refreshListOn(entry.Title)
+}
+
+// fieldLabels and fieldHints are the form's on-screen label and help text
+// for each field.
+var (
+	fieldLabels = map[Field]string{
+		FieldTitle:         "Title",
+		FieldProgress:      "Episode",
+		FieldStatus:        "Status",
+		FieldReleasing:     "Airing",
+		FieldWatchSessions: "Watched on",
+		FieldRating:        "Rating",
+		FieldNotes:         "Notes",
+	}
+	fieldHints = map[Field]string{
+		FieldTitle:         "Also what ani-cli searches for when playing.",
+		FieldProgress:      "Last episode you watched. Empty if you haven't started.",
+		FieldStatus:        "←/→ or space to change.",
+		FieldReleasing:     "Still airing new episodes? space to toggle. Airing shows can be hidden with r until the next episode is likely out.",
+		FieldWatchSessions: "Dates (YYYY-MM-DD) separated by ; — a | starts a rewatch. ctrl+t adds today.",
+		FieldRating:        "Any number, e.g. 8.5. Empty if unrated.",
+		FieldNotes:         "Free text. Searchable with /.",
+	}
+)
 
 // appendToday adds today's date to a watch_sessions field value. If completed
 // is true the entry has just finished a watch-through, so today starts a new
@@ -169,12 +209,20 @@ func (f formModel) dirty() bool {
 }
 
 // build parses all field inputs into a Anime, validating as it goes.
+// fieldError is a validation error for one form field.
+type fieldError struct {
+	field Field
+	err   error
+}
+
+func (e fieldError) Error() string { return e.err.Error() }
+
 func (f formModel) build() (Anime, error) {
 	a := f.entry
 
 	title := strings.TrimSpace(f.inputs[FieldTitle].value())
 	if title == "" {
-		return Anime{}, errors.New("title cannot be empty")
+		return Anime{}, fieldError{FieldTitle, errors.New("title can't be empty")}
 	}
 	a.Title = title
 
@@ -184,14 +232,14 @@ func (f formModel) build() (Anime, error) {
 	} else {
 		progress, err := strconv.Atoi(progressStr)
 		if err != nil || progress < 0 {
-			return Anime{}, fmt.Errorf("progress must be a whole number ≥ 0, not %q", progressStr)
+			return Anime{}, fieldError{FieldProgress, fmt.Errorf("episode must be a whole number ≥ 0, not %q", progressStr)}
 		}
 		a.Progress = &progress
 	}
 
 	var err error
 	if a.WatchSessions, err = parseSessions(f.inputs[FieldWatchSessions].value()); err != nil {
-		return Anime{}, fmt.Errorf("watch_sessions: %w", err)
+		return Anime{}, fieldError{FieldWatchSessions, err}
 	}
 
 	ratingStr := strings.TrimSpace(f.inputs[FieldRating].value())
@@ -200,7 +248,7 @@ func (f formModel) build() (Anime, error) {
 	} else {
 		r, err := strconv.ParseFloat(ratingStr, 32)
 		if err != nil || r < 0 {
-			return Anime{}, fmt.Errorf("rating must be a number ≥ 0, not %q", ratingStr)
+			return Anime{}, fieldError{FieldRating, fmt.Errorf("rating must be a number ≥ 0, not %q", ratingStr)}
 		}
 		rating := float32(r)
 		a.Rating = &rating
@@ -211,39 +259,69 @@ func (f formModel) build() (Anime, error) {
 	return a, nil
 }
 
-func (f formModel) lines() []line {
-	title := "Edit"
+func (m *Model) drawForm() {
+	f := &m.form
+	const labelW = 12
+	w := min(80, m.width-2)
+	inW := max(4, w-6-labelW)
+	title := "Edit anime"
 	if f.isNew {
-		title = "Add"
+		title = "Add anime"
 	}
-	ls := []line{{{titleStyle, title + " anime"}}, nil}
+
+	hint := wrap(fieldHints[f.fields[f.cursor]], w-6)
+	h := 2 + 1 + len(f.fields) + 1 + len(hint) + 1
+	if f.err != nil {
+		h += 2
+	}
+	x, y := max(0, (m.width-w)/2), max(0, (m.height-h)/2)
+	m.box(x, y, w, h, title)
+
+	cy := y + 2
 	for i, field := range f.fields {
-		label := fieldLabelStyle
-		if i == f.cursor {
-			label = fieldSelectedStyle
+		focused := i == f.cursor
+		label := labelStyle
+		if focused {
+			label = keyStyle.Bold(true)
+			m.put(x+1, cy, x+3, keyStyle, "›")
 		}
-		l := line{{label, fmt.Sprintf("  %-16s", field.String()+":")}}
+		vx := m.put(x+3, cy, x+w-1, label, fmt.Sprintf("%-*s", labelW, fieldLabels[field]))
 		switch field {
 		case FieldStatus:
-			l = append(l, seg{fieldValueStyle, f.entry.Status.String() + " (" + f.entry.Status.Symbol() + ")"})
-		case FieldReleasing:
-			value := "no"
-			if f.entry.ActivelyReleasing() {
-				value = "yes"
+			st := tcell.StyleDefault.Foreground(f.entry.Status.Color())
+			v := line{{st, f.entry.Status.Symbol() + " " + f.entry.Status.String()}}
+			if focused {
+				v = append(append(line{{dimStyle, "‹ "}}, v...), seg{dimStyle, " ›"})
 			}
-			l = append(l, seg{fieldValueStyle, value})
+			m.drawLine(vx+1, cy, x+w-2, v)
+		case FieldReleasing:
+			box, text := "[ ]", " no"
+			if f.entry.ActivelyReleasing() {
+				box, text = "[x]", " yes"
+			}
+			m.drawLine(vx+1, cy, x+w-2, line{{keyStyle, box}, {valueStyle, text}})
 		default:
-			l = append(append(l, seg{tcell.StyleDefault, "> "}), f.inputs[field].segs(tcell.StyleDefault, i == f.cursor)...)
+			bg := fieldBg
+			if focused {
+				bg = selectedBg
+			}
+			st := tcell.StyleDefault.Background(bg)
+			m.scr.FillArea(vx, cy, inW, 1, ' ', st)
+			m.drawLine(vx+1, cy, vx+inW-1, f.inputs[field].segs(st, focused, inW-2))
 		}
-		ls = append(ls, l)
+		cy++
 	}
-	ls = append(ls, nil)
+	cy++
+	cy = m.drawLines(x+3, cy, x+w-3, y+h-1, linesOf(dimStyle, hint))
 	if f.err != nil {
-		ls = append(ls, line{{warnStyle, f.err.Error()}})
+		m.drawLines(x+3, cy+1, x+w-3, y+h-1, []line{{{warnStyle, f.err.Error()}}})
 	}
-	return append(ls,
-		line{{dimStyle, "date format: YYYY-MM-DD, e.g. " + time.Now().Format(DateDisplayFormat)}},
-		line{{helpStyle, "↑/↓ move  ←/→ change status/releasing  ctrl+t add today  ctrl+s save  esc cancel"}},
-		nil,
-	)
+}
+
+func linesOf(st tcell.Style, texts []string) []line {
+	ls := make([]line, len(texts))
+	for i, t := range texts {
+		ls[i] = line{{st, t}}
+	}
+	return ls
 }
