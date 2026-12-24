@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -43,6 +44,9 @@ type Store struct {
 	// undo holds the entries snapshot from immediately before the last
 	// mutation, so a single Undo can revert it. nil means nothing to undo.
 	undo []Anime
+
+	// w, if set, writes saves in the background (see WriteInBackground).
+	w *writer
 }
 
 // Option configures defaults applied to newly Add-ed entries.
@@ -273,13 +277,106 @@ func parseSessions(s string) ([][]time.Time, error) {
 // only then atomically renames the temp file into place. A crash or disk
 // error at any point before the final rename leaves the original file (and
 // its .bak) untouched.
+// save persists entries: right away, or via the background writer if one
+// is running.
 func (s *Store) save() error {
-	dir := filepath.Dir(s.path)
+	if s.w != nil {
+		s.w.submit(slices.Clone(s.entries))
+		return nil
+	}
+	return writeEntries(s.path, s.entries)
+}
+
+// WriteInBackground makes saves return immediately, with the file written
+// by a background goroutine; onErr is called (from that goroutine) if a
+// write fails. Saves queued while a write is in progress are coalesced into
+// one write of the latest entries. Close must be called to flush.
+func (s *Store) WriteInBackground(onErr func(error)) {
+	s.w = newWriter(s.path, onErr)
+}
+
+// Close waits for any pending background write and stops the writer,
+// returning the last write error, if any.
+func (s *Store) Close() error {
+	if s.w == nil {
+		return nil
+	}
+	err := s.w.close()
+	s.w = nil
+	return err
+}
+
+// writer serializes background writes of entry snapshots to path.
+type writer struct {
+	path  string
+	onErr func(error)
+
+	mu      sync.Mutex
+	pending []Anime
+	queued  bool
+	lastErr error
+
+	wake chan struct{}
+	done chan struct{}
+}
+
+func newWriter(path string, onErr func(error)) *writer {
+	w := &writer{path: path, onErr: onErr, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	go w.loop()
+	return w
+}
+
+func (w *writer) submit(entries []Anime) {
+	w.mu.Lock()
+	w.pending, w.queued = entries, true
+	w.mu.Unlock()
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (w *writer) loop() {
+	defer close(w.done)
+	for range w.wake {
+		w.flush()
+	}
+	w.flush() // anything submitted right before close
+}
+
+// flush writes the pending snapshot, if any.
+func (w *writer) flush() {
+	w.mu.Lock()
+	entries, queued := w.pending, w.queued
+	w.pending, w.queued = nil, false
+	w.mu.Unlock()
+	if !queued {
+		return
+	}
+	err := writeEntries(w.path, entries)
+	w.mu.Lock()
+	w.lastErr = err
+	w.mu.Unlock()
+	if err != nil && w.onErr != nil {
+		w.onErr(err)
+	}
+}
+
+func (w *writer) close() error {
+	close(w.wake)
+	<-w.done
+	return w.lastErr
+}
+
+// writeEntries atomically replaces the file at path with entries, keeping
+// the previous version as a backup.
+func writeEntries(path string, entries []Anime) error {
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("mkdir: %w", err)
 	}
 
-	tmp, err := os.CreateTemp(dir, filepath.Base(s.path)+".tmp-*")
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("create temp file: %w", err)
 	}
@@ -291,7 +388,7 @@ func (s *Store) save() error {
 		tmp.Close()
 		return fmt.Errorf("write header: %w", err)
 	}
-	for _, a := range s.entries {
+	for _, a := range entries {
 		if err := w.Write(toRecord(a)); err != nil {
 			tmp.Close()
 			return fmt.Errorf("write entry %q: %w", a.Title, err)
@@ -310,11 +407,11 @@ func (s *Store) save() error {
 		return fmt.Errorf("close temp file: %w", err)
 	}
 
-	if err := backupFile(s.path); err != nil {
+	if err := backupFile(path); err != nil {
 		return fmt.Errorf("backup: %w", err)
 	}
 
-	if err := os.Rename(tmpPath, s.path); err != nil {
+	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("replace file: %w", err)
 	}
 	return nil

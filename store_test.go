@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -208,4 +209,29 @@ func TestEntriesPreserveInsertionOrder(t *testing.T) {
 		t.Fatalf("reopen OpenStore() error = %v", err)
 	}
 	assertOrder(t, reloaded)
+}
+
+func TestWriteInBackgroundFlushesOnClose(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "anime.csv")
+	s, err := OpenStore(path)
+	if err != nil {
+		t.Fatalf("OpenStore() error = %v", err)
+	}
+	s.WriteInBackground(func(err error) { t.Errorf("background write: %v", err) })
+	for i := range 50 {
+		if _, err := s.Add(Anime{Title: "show " + strconv.Itoa(i)}); err != nil {
+			t.Fatalf("Add() error = %v", err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	reloaded, err := OpenStore(path)
+	if err != nil {
+		t.Fatalf("reopen OpenStore() error = %v", err)
+	}
+	if got := len(reloaded.Entries(nil)); got != 50 {
+		t.Fatalf("reloaded %d entries, want 50", got)
+	}
 }

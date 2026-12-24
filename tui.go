@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/clipperhouse/displaywidth"
 	"github.com/gdamore/tcell/v3"
@@ -71,9 +73,22 @@ func newModel(s *Store, filterIndex, sortIndex int, dates, hideRecentAiring bool
 	return m
 }
 
+// escapeTimeout is how long a lone ESC waits for the rest of a possible
+// escape sequence before counting as the esc key, on terminals that don't
+// report keys unambiguously. Local terminals send a sequence in one write.
+const escapeTimeout = 20 * time.Millisecond
+
+// saveFailedEvent reports a failed background write of the data file.
+type saveFailedEvent struct {
+	tcell.EventTime
+	err error
+}
+
 // run takes over the terminal and processes events until the user quits.
-func (m *Model) run() error {
-	scr, err := tcell.NewScreen()
+// Saves happen in the background so the UI never waits on the disk; the
+// last one is flushed before returning.
+func (m *Model) run() (err error) {
+	scr, err := tcell.NewScreen(tcell.OptEscapeTimeout(escapeTimeout))
 	if err != nil {
 		return err
 	}
@@ -83,6 +98,22 @@ func (m *Model) run() error {
 	defer scr.Fini()
 	scr.EnableMouse()
 	m.scr = scr
+
+	q := scr.EventQ()
+	m.store.WriteInBackground(func(err error) {
+		ev := &saveFailedEvent{err: err}
+		ev.SetEventNow()
+		select {
+		case q <- ev:
+		default:
+		}
+	})
+	defer func() {
+		if cerr := m.store.Close(); cerr != nil && err == nil {
+			err = fmt.Errorf("save: %w", cerr)
+		}
+	}()
+
 	m.width, m.height = scr.Size()
 	for !m.quit {
 		m.draw()
@@ -98,6 +129,8 @@ func (m *Model) handle(ev tcell.Event) {
 		if m.scr != nil {
 			m.scr.Sync()
 		}
+	case *saveFailedEvent:
+		m.err = fmt.Errorf("save failed: %w", ev.err)
 	case *playFinishedEvent:
 		m.handlePlayFinished(ev.title, ev.ep, ev.err)
 	case *tcell.EventKey:
