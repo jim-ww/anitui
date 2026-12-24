@@ -7,13 +7,12 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/bubbles/v2/textinput"
-	tea "charm.land/bubbletea/v2"
+	"github.com/gdamore/tcell/v3"
 )
 
 // formModel is a simple field-by-field editor for a single Anime entry.
-// Text fields are backed by a textinput.Model; Status is edited by
-// cycling with left/right instead, since it has a fixed set of values.
+// Text fields are backed by an input; Status is edited by cycling with
+// left/right instead, since it has a fixed set of values.
 type formModel struct {
 	entry     Anime
 	origEntry Anime
@@ -22,17 +21,9 @@ type formModel struct {
 
 	fields []Field
 	cursor int
-	inputs map[Field]*textinput.Model
+	inputs map[Field]*input
 
 	err error
-}
-
-func newAddForm(defaultEntry Anime) formModel {
-	return newForm(defaultEntry, true)
-}
-
-func newEditForm(entry Anime) formModel {
-	return newForm(entry, false)
 }
 
 func newForm(entry Anime, isNew bool) formModel {
@@ -42,15 +33,14 @@ func newForm(entry Anime, isNew bool) formModel {
 		origTitle: entry.Title,
 		isNew:     isNew,
 		fields:    FieldList(),
-		inputs:    make(map[Field]*textinput.Model),
+		inputs:    make(map[Field]*input),
 	}
 	for _, field := range f.fields {
 		if field == FieldStatus || field == FieldReleasing {
 			continue
 		}
-		ti := textinput.New()
-		ti.SetValue(fieldValue(entry, field))
-		f.inputs[field] = &ti
+		in := newInput(fieldValue(entry, field))
+		f.inputs[field] = &in
 	}
 	return f
 }
@@ -75,106 +65,58 @@ func fieldValue(a Anime, field Field) string {
 	}
 }
 
-func (f formModel) init() tea.Cmd {
-	if ti, ok := f.inputs[f.fields[0]]; ok {
-		return ti.Focus()
-	}
-	return nil
-}
-
-func (f *formModel) focusCursor() tea.Cmd {
-	var cmd tea.Cmd
-	for field, ti := range f.inputs {
-		if field == f.fields[f.cursor] {
-			cmd = ti.Focus()
-		} else {
-			ti.Blur()
-		}
-	}
-	return cmd
-}
-
-func (m Model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m *Model) updateForm(k string) {
 	m.err = nil
-	f := m.form
+	f := &m.form
+	field := f.fields[f.cursor]
 
-	keyMsg, isKey := msg.(tea.KeyPressMsg)
-	if isKey {
-		switch keyMsg.String() {
-		case "esc":
-			if f.dirty() {
-				m.mode = modeConfirmDiscard
-			} else {
-				m.mode = modeList
-			}
-			return m, nil
-		case "ctrl+s":
-			entry, err := f.build()
-			if err != nil {
-				f.err = err
-				m.form = f
-				return m, nil
-			}
-			if f.isNew {
-				if _, err := m.store.Add(entry); err != nil {
-					f.err = err
-					m.form = f
-					return m, nil
-				}
-			} else {
-				if _, err := m.store.Update(f.origTitle, entry); err != nil {
-					f.err = err
-					m.form = f
-					return m, nil
-				}
-			}
+	switch k {
+	case "esc":
+		if f.dirty() {
+			m.mode = modeConfirmDiscard
+		} else {
 			m.mode = modeList
-			m.status = "saved " + entry.Title
-			m.refreshListOn(entry.Title)
-			return m, nil
-		case "up", "shift+tab":
-			f.cursor = (f.cursor - 1 + len(f.fields)) % len(f.fields)
-			cmd := f.focusCursor()
-			m.form = f
-			return m, cmd
-		case "down", "tab":
-			f.cursor = (f.cursor + 1) % len(f.fields)
-			cmd := f.focusCursor()
-			m.form = f
-			return m, cmd
-		case "left", "right":
-			switch f.fields[f.cursor] {
-			case FieldStatus:
-				if keyMsg.String() == "left" {
-					f.entry.Status = f.entry.Status.Prev()
-				} else {
-					f.entry.Status = f.entry.Status.Next()
-				}
-				m.form = f
-				return m, nil
-			case FieldReleasing:
-				f.entry.Notes = withActivelyReleasing(f.entry.Notes, !f.entry.ActivelyReleasing())
-				m.form = f
-				return m, nil
+		}
+	case "ctrl+s":
+		entry, err := f.build()
+		if err == nil {
+			if f.isNew {
+				_, err = m.store.Add(entry)
+			} else {
+				_, err = m.store.Update(f.origTitle, entry)
 			}
-		case "ctrl+t":
-			ti := f.inputs[FieldWatchSessions]
-			ti.SetValue(appendToday(ti.Value(), f.entry.Status == StatusCompleted))
-			m.form = f
-			return m, nil
+		}
+		if err != nil {
+			f.err = err
+			return
+		}
+		m.mode = modeList
+		m.status = "saved " + entry.Title
+		m.refreshListOn(entry.Title)
+	case "up", "shift+tab":
+		f.cursor = (f.cursor - 1 + len(f.fields)) % len(f.fields)
+	case "down", "tab":
+		f.cursor = (f.cursor + 1) % len(f.fields)
+	case "ctrl+t":
+		in := f.inputs[FieldWatchSessions]
+		in.set(appendToday(in.value(), f.entry.Status == StatusCompleted))
+	default:
+		switch field {
+		case FieldStatus:
+			switch k {
+			case "left":
+				f.entry.Status = f.entry.Status.Prev()
+			case "right":
+				f.entry.Status = f.entry.Status.Next()
+			}
+		case FieldReleasing:
+			if k == "left" || k == "right" {
+				f.entry.Notes = withActivelyReleasing(f.entry.Notes, !f.entry.ActivelyReleasing())
+			}
+		default:
+			f.inputs[field].handle(k)
 		}
 	}
-
-	field := f.fields[f.cursor]
-	if field != FieldStatus && field != FieldReleasing {
-		ti := f.inputs[field]
-		updated, cmd := ti.Update(msg)
-		*ti = updated
-		m.form = f
-		return m, cmd
-	}
-	m.form = f
-	return m, nil
 }
 
 // appendToday adds today's date to a watch_sessions field value. If completed
@@ -218,7 +160,7 @@ func (f formModel) dirty() bool {
 				return true
 			}
 		default:
-			if strings.TrimSpace(f.inputs[field].Value()) != strings.TrimSpace(fieldValue(f.origEntry, field)) {
+			if strings.TrimSpace(f.inputs[field].value()) != strings.TrimSpace(fieldValue(f.origEntry, field)) {
 				return true
 			}
 		}
@@ -230,13 +172,13 @@ func (f formModel) dirty() bool {
 func (f formModel) build() (Anime, error) {
 	a := f.entry
 
-	title := strings.TrimSpace(f.inputs[FieldTitle].Value())
+	title := strings.TrimSpace(f.inputs[FieldTitle].value())
 	if title == "" {
 		return Anime{}, errors.New("title cannot be empty")
 	}
 	a.Title = title
 
-	progressStr := strings.TrimSpace(f.inputs[FieldProgress].Value())
+	progressStr := strings.TrimSpace(f.inputs[FieldProgress].value())
 	if progressStr == "" {
 		a.Progress = nil
 	} else {
@@ -248,11 +190,11 @@ func (f formModel) build() (Anime, error) {
 	}
 
 	var err error
-	if a.WatchSessions, err = parseSessions(f.inputs[FieldWatchSessions].Value()); err != nil {
+	if a.WatchSessions, err = parseSessions(f.inputs[FieldWatchSessions].value()); err != nil {
 		return Anime{}, fmt.Errorf("watch_sessions: %w", err)
 	}
 
-	ratingStr := strings.TrimSpace(f.inputs[FieldRating].Value())
+	ratingStr := strings.TrimSpace(f.inputs[FieldRating].value())
 	if ratingStr == "" {
 		a.Rating = nil
 	} else {
@@ -264,48 +206,44 @@ func (f formModel) build() (Anime, error) {
 		a.Rating = &rating
 	}
 
-	a.Notes = withActivelyReleasing(f.inputs[FieldNotes].Value(), f.entry.ActivelyReleasing())
+	a.Notes = withActivelyReleasing(f.inputs[FieldNotes].value(), f.entry.ActivelyReleasing())
 
 	return a, nil
 }
 
-func (f formModel) View() string {
+func (f formModel) lines() []line {
 	title := "Edit"
 	if f.isNew {
 		title = "Add"
 	}
-	sb := new(strings.Builder)
-	fmt.Fprintln(sb, titleStyle.Render(title+" anime"))
-	fmt.Fprintln(sb)
-
+	ls := []line{{{titleStyle, title + " anime"}}, nil}
 	for i, field := range f.fields {
 		label := fieldLabelStyle
 		if i == f.cursor {
 			label = fieldSelectedStyle
 		}
-		fmt.Fprint(sb, label.Render(fmt.Sprintf("  %-16s", field.String()+":")))
+		l := line{{label, fmt.Sprintf("  %-16s", field.String()+":")}}
 		switch field {
 		case FieldStatus:
-			fmt.Fprintln(sb, fieldValueStyle.Render(f.entry.Status.String()+" ("+f.entry.Status.Symbol()+")"))
+			l = append(l, seg{fieldValueStyle, f.entry.Status.String() + " (" + f.entry.Status.Symbol() + ")"})
 		case FieldReleasing:
 			value := "no"
 			if f.entry.ActivelyReleasing() {
 				value = "yes"
 			}
-			fmt.Fprintln(sb, fieldValueStyle.Render(value))
+			l = append(l, seg{fieldValueStyle, value})
 		default:
-			fmt.Fprintln(sb, f.inputs[field].View())
+			l = append(append(l, seg{tcell.StyleDefault, "> "}), f.inputs[field].segs(tcell.StyleDefault, i == f.cursor)...)
 		}
+		ls = append(ls, l)
 	}
-
-	fmt.Fprintln(sb)
+	ls = append(ls, nil)
 	if f.err != nil {
-		fmt.Fprintln(sb, warnStyle.Render(f.err.Error()))
+		ls = append(ls, line{{warnStyle, f.err.Error()}})
 	}
-	fmt.Fprintln(sb, dimStyle.Render(fmt.Sprintf(
-		"date format: YYYY-MM-DD, e.g. %s",
-		time.Now().Format(DateDisplayFormat),
-	)))
-	fmt.Fprintln(sb, helpStyle.Render("↑/↓ move  ←/→ change status/releasing  ctrl+t add today  ctrl+s save  esc cancel"))
-	return sb.String()
+	return append(ls,
+		line{{dimStyle, "date format: YYYY-MM-DD, e.g. " + time.Now().Format(DateDisplayFormat)}},
+		line{{helpStyle, "↑/↓ move  ←/→ change status/releasing  ctrl+t add today  ctrl+s save  esc cancel"}},
+		nil,
+	)
 }

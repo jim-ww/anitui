@@ -23,7 +23,7 @@
           version = "1.3.0";
           src = ./.;
           proxyVendor = true;
-          vendorHash = "sha256-Hr0iscn8diUB/+/80iDkoYGTMO0kzBZ/oa8jZo7w+DQ=";
+          vendorHash = "sha256-KW8JXdgkXWHunIFiGE1v16S68iI9T3XXw6msZpMUwME=";
         };
 
         devShells.default = pkgs.mkShell {

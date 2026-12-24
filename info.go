@@ -5,48 +5,46 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/lipgloss/v2"
-
-	tea "charm.land/bubbletea/v2"
+	"github.com/gdamore/tcell/v3"
 )
 
-// updateInfo handles the read-only detail popup ("i"). Any key closes it —
-// it exists purely to look, not to edit.
-func (m Model) updateInfo(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if _, ok := msg.(tea.KeyPressMsg); ok {
-		m.mode = modeList
-	}
-	return m, nil
+// field renders a "label value" line for the info and stats views.
+func field(label, value string) line {
+	return line{{fieldLabelStyle, label}, {fieldValueStyle, value}}
 }
 
-func infoView(a Anime) string {
-	sb := new(strings.Builder)
-	fmt.Fprintln(sb, titleStyle.Render(a.Title))
-	fmt.Fprintln(sb)
-	fmt.Fprintln(sb, fieldLabelStyle.Render("status:   ")+lipgloss.NewStyle().Foreground(a.Status.Color()).Render(a.Status.Symbol()+" "+a.Status.String()))
+// infoLines is the read-only detail view ("i"). Any key closes it — it
+// exists purely to look, not to edit.
+func infoLines(a Anime) []line {
+	ls := []line{
+		{{titleStyle, a.Title}},
+		nil,
+		{{fieldLabelStyle, "status:   "}, {tcell.StyleDefault.Foreground(a.Status.Color()), a.Status.Symbol() + " " + a.Status.String()}},
+	}
 	if a.ActivelyReleasing() {
-		fmt.Fprintln(sb, fieldLabelStyle.Render("releasing:")+fieldValueStyle.Render("yes"))
-		if next := a.NextExpectedRelease(); next != nil {
-			if next.After(time.Now()) {
-				fmt.Fprintln(sb, fieldLabelStyle.Render("next ep:  ")+fieldValueStyle.Render("~"+dateLabel(next))+dimStyle.Render(" (estimated from watch history, not a confirmed air date)"))
-			} else {
-				fmt.Fprintln(sb, fieldLabelStyle.Render("next ep:  ")+fieldValueStyle.Render("likely already out")+dimStyle.Render(" (estimated "+dateLabel(next)+")"))
-			}
-		} else {
-			fmt.Fprintln(sb, fieldLabelStyle.Render("next ep:  ")+dimStyle.Render("not enough watch history to estimate"))
+		ls = append(ls, field("releasing:", "yes"))
+		next := a.NextExpectedRelease()
+		switch {
+		case next == nil:
+			ls = append(ls, line{{fieldLabelStyle, "next ep:  "}, {dimStyle, "not enough watch history to estimate"}})
+		case next.After(time.Now()):
+			ls = append(ls, append(field("next ep:  ", "~"+dateLabel(next)), seg{dimStyle, " (estimated from watch history, not a confirmed air date)"}))
+		default:
+			ls = append(ls, append(field("next ep:  ", "likely already out"), seg{dimStyle, " (estimated " + dateLabel(next) + ")"}))
 		}
 	}
-	fmt.Fprintln(sb, fieldLabelStyle.Render("progress: ")+fieldValueStyle.Render("ep "+progressLabel(a.Progress)))
-	fmt.Fprintln(sb, fieldLabelStyle.Render("rating:   ")+fieldValueStyle.Render(ratingLabel(a.Rating)))
-	fmt.Fprintln(sb, fieldLabelStyle.Render("started:  ")+fieldValueStyle.Render(dateLabel(a.StartedAt())))
-	fmt.Fprintln(sb, fieldLabelStyle.Render("last:     ")+fieldValueStyle.Render(dateLabel(a.LastWatch())))
-	fmt.Fprintln(sb, fieldLabelStyle.Render("finished: ")+fieldValueStyle.Render(dateLabel(a.FinishedAt())))
-	fmt.Fprintln(sb, fieldLabelStyle.Render("rewatches:")+fieldValueStyle.Render(fmt.Sprintf("%d", a.TotalRewatch())))
-	fmt.Fprintln(sb)
-
-	fmt.Fprintln(sb, fieldLabelStyle.Render("watch history:"))
+	ls = append(ls,
+		field("progress: ", "ep "+progressLabel(a.Progress)),
+		field("rating:   ", ratingLabel(a.Rating)),
+		field("started:  ", dateLabel(a.StartedAt())),
+		field("last:     ", dateLabel(a.LastWatch())),
+		field("finished: ", dateLabel(a.FinishedAt())),
+		field("rewatches:", fmt.Sprint(a.TotalRewatch())),
+		nil,
+		line{{fieldLabelStyle, "watch history:"}},
+	)
 	if len(a.WatchSessions) == 0 {
-		fmt.Fprintln(sb, dimStyle.Render("  (none)"))
+		ls = append(ls, line{{dimStyle, "  (none)"}})
 	}
 	for i, session := range a.WatchSessions {
 		label := fmt.Sprintf("  watch %d:", i+1)
@@ -57,16 +55,10 @@ func infoView(a Anime) string {
 		for j, d := range session {
 			dates[j] = d.Format(DateDisplayFormat)
 		}
-		fmt.Fprintln(sb, fieldValueStyle.Render(label+" "+strings.Join(dates, ", ")))
+		ls = append(ls, line{{fieldValueStyle, label + " " + strings.Join(dates, ", ")}})
 	}
-
 	if notes := a.NotesText(); notes != "" {
-		fmt.Fprintln(sb)
-		fmt.Fprintln(sb, fieldLabelStyle.Render("notes:"))
-		fmt.Fprintln(sb, dimStyle.Render("  "+notes))
+		ls = append(ls, nil, line{{fieldLabelStyle, "notes:"}}, line{{dimStyle, "  " + notes}})
 	}
-
-	fmt.Fprintln(sb)
-	fmt.Fprint(sb, helpStyle.Render("any key to close"))
-	return sb.String()
+	return append(ls, nil, line{{helpStyle, "any key to close"}})
 }

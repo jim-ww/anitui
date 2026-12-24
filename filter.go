@@ -1,12 +1,8 @@
 package main
 
 import (
-	"fmt"
-	"strings"
-
-	"charm.land/lipgloss/v2"
-
-	tea "charm.land/bubbletea/v2"
+	"github.com/gdamore/tcell/v3"
+	"github.com/gdamore/tcell/v3/color"
 )
 
 // filterStatusModel is a popup for picking which status to filter the list
@@ -16,53 +12,21 @@ type filterStatusModel struct {
 	cursor int
 }
 
-func newFilterStatusModel(currentIndex int) filterStatusModel {
-	return filterStatusModel{cursor: currentIndex}
-}
-
-func (m Model) updateFilterStatus(msg tea.Msg) (tea.Model, tea.Cmd) {
-	keyMsg, ok := msg.(tea.KeyPressMsg)
-	if !ok {
-		return m, nil
-	}
-	f := m.filterStatus
-	switch keyMsg.String() {
-	case "up", "k":
-		f.cursor = (f.cursor - 1 + len(statusFilters)) % len(statusFilters)
-		m.filterStatus = f
-		return m, nil
-	case "down", "j":
-		f.cursor = (f.cursor + 1) % len(statusFilters)
-		m.filterStatus = f
-		return m, nil
-	case "enter":
-		m.list.filterIndex = f.cursor
+func (m *Model) updateFilterStatus(k string) {
+	if m.pick(k, &m.filterStatus.cursor, len(statusFilters)) {
+		m.list.filterIndex = m.filterStatus.cursor
 		m.refreshList()
-		m.mode = modeList
-		return m, nil
-	case "esc":
-		m.mode = modeList
-		return m, nil
 	}
-	return m, nil
 }
 
-func (m filterStatusModel) View() string {
-	sb := new(strings.Builder)
-	fmt.Fprintln(sb, titleStyle.Render("Filter by status"))
+func (f filterStatusModel) lines() []line {
+	ls := []line{{{titleStyle, "Filter by status"}}}
 	for i, s := range statusFilters {
-		text := "all"
-		color := lipgloss.Color("7")
+		text, c := "all", color.PaletteColor(7)
 		if s != nil {
-			text = s.Symbol() + " " + s.String()
-			color = s.Color()
+			text, c = s.Symbol()+" "+s.String(), s.Color()
 		}
-		label := lipgloss.NewStyle().Foreground(color)
-		if i == m.cursor {
-			label = label.Bold(true).Underline(true)
-		}
-		fmt.Fprintln(sb, label.Render("  "+text))
+		ls = append(ls, line{{pickStyle(tcell.StyleDefault.Foreground(c), i == f.cursor), "  " + text}})
 	}
-	fmt.Fprint(sb, helpStyle.Render("↑/↓ move  enter apply  esc cancel"))
-	return sb.String()
+	return append(ls, line{{helpStyle, "↑/↓ move  enter apply  esc cancel"}})
 }

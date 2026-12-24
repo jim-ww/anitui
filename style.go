@@ -1,19 +1,26 @@
 package main
 
-import "charm.land/lipgloss/v2"
+import (
+	"github.com/gdamore/tcell/v3"
+	"github.com/gdamore/tcell/v3/color"
+)
+
+func fg(c int) tcell.Style {
+	return tcell.StyleDefault.Foreground(color.PaletteColor(c))
+}
 
 var (
-	titleStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("14"))
-	dimStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
-	warnStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true)
-	okStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
+	titleStyle = fg(14).Bold(true)
+	dimStyle   = fg(8)
+	warnStyle  = fg(1).Bold(true)
+	helpStyle  = fg(8)
 
-	helpStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
+	fieldLabelStyle    = fg(3)
+	fieldSelectedStyle = fg(1).Bold(true)
+	fieldValueStyle    = fg(2)
 
-	fieldLabelStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
-	fieldSelectedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true)
-	fieldValueStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
+	tableHeaderStyle    = fg(14).Bold(true)
+	tableHighlightStyle = fg(0).Background(color.PaletteColor(14))
 
-	tableHeaderStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("14"))
-	tableHighlightStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("0")).Background(lipgloss.Color("14"))
+	popupBorderStyle = fg(14)
 )

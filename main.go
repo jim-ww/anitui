@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/gofrs/flock"
 )
 
@@ -61,7 +60,7 @@ func main() {
 	}
 
 	m := newModel(s, filterIndex, sortIndex, *datesFlag, *hideAiring, emitFields, *externalTerm)
-	if _, err := tea.NewProgram(m).Run(); err != nil {
+	if err := m.run(); err != nil {
 		fmt.Fprintf(os.Stderr, "run: %v\n", err)
 		os.Exit(1)
 	}

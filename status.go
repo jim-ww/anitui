@@ -1,10 +1,9 @@
 package main
 
 import (
-	"image/color"
 	"slices"
 
-	"charm.land/lipgloss/v2"
+	"github.com/gdamore/tcell/v3/color"
 )
 
 type Status string
@@ -60,19 +59,19 @@ func (s Status) Symbol() string {
 func (s Status) Color() color.Color {
 	switch s {
 	case StatusCompleted:
-		return lipgloss.Color("2") // green
+		return color.PaletteColor(2) // green
 	case StatusWatching:
-		return lipgloss.Color("12") // blue
+		return color.PaletteColor(12) // blue
 	case StatusPlanToWatch:
-		return lipgloss.Color("8") // gray
+		return color.PaletteColor(8) // gray
 	case StatusPaused:
-		return lipgloss.Color("3") // yellow
+		return color.PaletteColor(3) // yellow
 	case StatusDropped:
-		return lipgloss.Color("1") // red
+		return color.PaletteColor(1) // red
 	case StatusRewatching:
-		return lipgloss.Color("5") // magenta
+		return color.PaletteColor(5) // magenta
 	default:
-		return lipgloss.Color("7")
+		return color.PaletteColor(7)
 	}
 }
 

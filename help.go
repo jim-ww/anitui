@@ -1,11 +1,6 @@
 package main
 
-import (
-	"fmt"
-	"strings"
-
-	tea "charm.land/bubbletea/v2"
-)
+import "fmt"
 
 // listKeys is every list-view key binding, shown in the "?" help popup.
 var listKeys = [][2]string{
@@ -30,19 +25,10 @@ var listKeys = [][2]string{
 	{"q", "quit"},
 }
 
-func (m Model) updateHelp(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if _, ok := msg.(tea.KeyPressMsg); ok {
-		m.mode = modeList
-	}
-	return m, nil
-}
-
-func helpView() string {
-	sb := new(strings.Builder)
-	fmt.Fprintln(sb, titleStyle.Render("Keys"))
+func helpLines() []line {
+	ls := []line{{{titleStyle, "Keys"}}}
 	for _, k := range listKeys {
-		fmt.Fprintln(sb, fieldLabelStyle.Render(fmt.Sprintf("  %-10s", k[0]))+fieldValueStyle.Render(k[1]))
+		ls = append(ls, line{{fieldLabelStyle, fmt.Sprintf("  %-10s", k[0])}, {fieldValueStyle, k[1]}})
 	}
-	fmt.Fprint(sb, helpStyle.Render("any key to close"))
-	return sb.String()
+	return append(ls, line{{helpStyle, "any key to close"}})
 }

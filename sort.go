@@ -4,10 +4,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"charm.land/lipgloss/v2"
-
-	tea "charm.land/bubbletea/v2"
 )
 
 type sortKey int
@@ -97,47 +93,21 @@ type sortModel struct {
 	cursor int
 }
 
-func newSortModel(currentIndex int) sortModel {
-	return sortModel{cursor: currentIndex}
-}
-
-func (m Model) updateSort(msg tea.Msg) (tea.Model, tea.Cmd) {
-	keyMsg, ok := msg.(tea.KeyPressMsg)
-	if !ok {
-		return m, nil
-	}
-	s := m.sort
-	switch keyMsg.String() {
-	case "up", "k":
-		s.cursor = (s.cursor - 1 + len(sortOptions)) % len(sortOptions)
-		m.sort = s
-		return m, nil
-	case "down", "j":
-		s.cursor = (s.cursor + 1) % len(sortOptions)
-		m.sort = s
-		return m, nil
-	case "enter":
-		m.list.sortIndex = s.cursor
+func (m *Model) updateSort(k string) {
+	if m.pick(k, &m.sort.cursor, len(sortOptions)) {
+		m.list.sortIndex = m.sort.cursor
 		m.refreshList()
-		m.mode = modeList
-		return m, nil
-	case "esc":
-		m.mode = modeList
-		return m, nil
 	}
-	return m, nil
 }
 
-func (m sortModel) View() string {
-	sb := new(strings.Builder)
-	sb.WriteString(titleStyle.Render("Sort by") + "\n")
+func (s sortModel) lines() []line {
+	ls := []line{{{titleStyle, "Sort by"}}}
 	for i, opt := range sortOptions {
-		label := fieldLabelStyle
-		if i == m.cursor {
-			label = fieldLabelStyle.Bold(true).Underline(true).Foreground(lipgloss.Color("1"))
+		style := fieldLabelStyle
+		if i == s.cursor {
+			style = pickStyle(fg(1), true)
 		}
-		sb.WriteString(label.Render("  "+opt.label) + "\n")
+		ls = append(ls, line{{style, "  " + opt.label}})
 	}
-	sb.WriteString(helpStyle.Render("↑/↓ move  enter apply  esc cancel"))
-	return sb.String()
+	return append(ls, line{{helpStyle, "↑/↓ move  enter apply  esc cancel"}})
 }

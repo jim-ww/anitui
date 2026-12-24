@@ -3,26 +3,16 @@ package main
 import (
 	"fmt"
 	"slices"
-	"strings"
-
-	tea "charm.land/bubbletea/v2"
 )
 
 // avgEpisodeMinutes is a rough average episode length, used only to turn
 // episode counts into an approximate watch-time estimate.
 const avgEpisodeMinutes = 20
 
-func (m Model) updateStats(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if _, ok := msg.(tea.KeyPressMsg); ok {
-		m.mode = modeList
-	}
-	return m, nil
-}
-
-// statsView summarizes the full library (ignoring the current status
+// statsLines summarizes the full library (ignoring the current status
 // filter): a count per status, total episodes watched, average rating, and
 // total rewatches.
-func statsView(entries []Anime) string {
+func statsLines(entries []Anime) []line {
 	counts := make(map[Status]int)
 	totalEpisodes := 0
 	totalRewatches := 0
@@ -41,39 +31,34 @@ func statsView(entries []Anime) string {
 		}
 	}
 
-	sb := new(strings.Builder)
-	fmt.Fprintln(sb, titleStyle.Render("Stats"))
-	fmt.Fprintln(sb)
-	fmt.Fprintln(sb, fieldLabelStyle.Render("total:      ")+fieldValueStyle.Render(fmt.Sprintf("%d", len(entries))))
-	for _, s := range StatusList() {
-		if counts[s] == 0 {
-			continue
-		}
-		label := fmt.Sprintf("%-12s", s.String()+":")
-		fmt.Fprintln(sb, fieldLabelStyle.Render(label)+fieldValueStyle.Render(fmt.Sprintf("%d", counts[s])))
+	ls := []line{
+		{{titleStyle, "Stats"}},
+		nil,
+		field("total:      ", fmt.Sprint(len(entries))),
 	}
-	fmt.Fprintln(sb)
-	fmt.Fprintln(sb, fieldLabelStyle.Render("episodes:   ")+fieldValueStyle.Render(fmt.Sprintf("%d", totalEpisodes)))
-	watchedHours := float64(totalEpisodes*avgEpisodeMinutes) / 60
-	fmt.Fprintln(sb, fieldLabelStyle.Render("time watched:")+fieldValueStyle.Render(fmt.Sprintf("~%.1fh", watchedHours)))
-	fmt.Fprintln(sb, fieldLabelStyle.Render("rewatches:  ")+fieldValueStyle.Render(fmt.Sprintf("%d", totalRewatches)))
+	for _, s := range StatusList() {
+		if counts[s] > 0 {
+			ls = append(ls, field(fmt.Sprintf("%-12s", s.String()+":"), fmt.Sprint(counts[s])))
+		}
+	}
 	avgRating := "–"
 	if ratedCount > 0 {
 		avgRating = fmt.Sprintf("%.2f (%d rated)", ratingSum/float64(ratedCount), ratedCount)
 	}
-	fmt.Fprintln(sb, fieldLabelStyle.Render("avg rating: ")+fieldValueStyle.Render(avgRating))
-
+	ls = append(ls,
+		nil,
+		field("episodes:   ", fmt.Sprint(totalEpisodes)),
+		field("time watched:", fmt.Sprintf("~%.1fh", float64(totalEpisodes*avgEpisodeMinutes)/60)),
+		field("rewatches:  ", fmt.Sprint(totalRewatches)),
+		field("avg rating: ", avgRating),
+	)
 	if favorites := topFavorites(entries, 5); len(favorites) > 0 {
-		fmt.Fprintln(sb)
-		fmt.Fprintln(sb, fieldLabelStyle.Render("top favorites:"))
+		ls = append(ls, nil, line{{fieldLabelStyle, "top favorites:"}})
 		for i, a := range favorites {
-			fmt.Fprintln(sb, fieldValueStyle.Render(fmt.Sprintf("  %d. %s (%.1f, %dx rewatch)", i+1, a.Title, *a.Rating, a.TotalRewatch())))
+			ls = append(ls, line{{fieldValueStyle, fmt.Sprintf("  %d. %s (%.1f, %dx rewatch)", i+1, a.Title, *a.Rating, a.TotalRewatch())}})
 		}
 	}
-
-	fmt.Fprintln(sb)
-	fmt.Fprint(sb, helpStyle.Render("any key to close"))
-	return sb.String()
+	return append(ls, nil, line{{helpStyle, "any key to close"}})
 }
 
 // topFavorites returns the n highest-rated entries, ranked by rating first

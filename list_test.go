@@ -1,13 +1,9 @@
 package main
 
-import (
-	"testing"
+import "testing"
 
-	"github.com/evertras/bubble-table/table"
-)
-
-func TestSearchRow(t *testing.T) {
-	row := table.NewRow(table.RowData{colTitle: "Cowboy Bebop", colNotes: "space western"})
+func TestMatchSearch(t *testing.T) {
+	a := Anime{Title: "Cowboy Bebop", Notes: "space western"}
 	tests := []struct {
 		filter string
 		want   bool
@@ -23,8 +19,8 @@ func TestSearchRow(t *testing.T) {
 		{"bebop xyz", false},
 	}
 	for _, tt := range tests {
-		if got := searchRow(table.FilterFuncInput{Row: row, Filter: tt.filter}); got != tt.want {
-			t.Errorf("searchRow(%q) = %v, want %v", tt.filter, got, tt.want)
+		if got := matchSearch(a, tt.filter); got != tt.want {
+			t.Errorf("matchSearch(%q) = %v, want %v", tt.filter, got, tt.want)
 		}
 	}
 }

@@ -7,21 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"charm.land/bubbles/v2/key"
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-	"github.com/evertras/bubble-table/table"
-)
-
-const (
-	colTitle    = "title"
-	colStatus   = "status"
-	colProgress = "progress"
-	colRating   = "rating"
-	colLast     = "last"
-	colStarted  = "started"
-	colRewatch  = "rewatch"
-	colNotes    = "notes"
+	"github.com/clipperhouse/displaywidth"
+	"github.com/gdamore/tcell/v3"
 )
 
 // narrowWidthThreshold is the terminal width below which the status column
@@ -54,83 +41,90 @@ func validEmitField(f emitField) bool {
 	return slices.Contains(emitFieldList(), f)
 }
 
-// columnsFor builds the table's columns for the current display state. With
-// emit set (via -emit), it takes over entirely: exactly those columns are
-// shown, in that order, and wide/dates no longer apply. Otherwise wide picks
-// a spelled-out or symbol status column, and dates picks between the default
-// progress/rating columns and the "v"-toggled watch-history columns.
-func columnsFor(wide, dates bool, emit []emitField) []table.Column {
-	if emit != nil {
-		return emitColumns(emit, wide)
-	}
-
-	statusCol := table.NewColumn(colStatus, "St", 4)
-	if wide {
-		statusCol = table.NewColumn(colStatus, "Status", 14)
-	}
-	title := table.NewFlexColumn(colTitle, "Title", 3)
-
-	if dates {
-		return []table.Column{
-			statusCol,
-			title,
-			table.NewColumn(colLast, "Last", 12),
-			table.NewColumn(colStarted, "Started", 12),
-			table.NewColumn(colRewatch, "RW", 4),
-		}
-	}
-	return []table.Column{
-		statusCol,
-		title,
-		table.NewColumn(colProgress, "Ep", 6),
-		table.NewColumn(colRating, "Rating", 8),
-	}
+// column is one table column; width 0 means it takes up the remaining space.
+type column struct {
+	field emitField
+	title string
+	width int
 }
 
-// emitColumns builds exactly the requested columns, in the requested order.
-// Selecting a row and searching read row data, not columns, so they work
-// even when title or notes aren't shown.
-func emitColumns(emit []emitField, wide bool) []table.Column {
-	cols := make([]table.Column, len(emit))
+// columnsFor builds the table's columns for the current display state. With
+// emit set (via -emit), it takes over entirely: exactly those columns are
+// shown, in that order, and dates no longer applies. Otherwise dates picks
+// between the default progress/rating columns and the "v"-toggled
+// watch-history columns. wide picks a spelled-out or symbol status column.
+func columnsFor(wide, dates bool, emit []emitField) []column {
+	if emit == nil {
+		emit = []emitField{emitStatus, emitTitle, emitProgress, emitRating}
+		if dates {
+			emit = []emitField{emitStatus, emitTitle, emitLast, emitStarted, emitRewatch}
+		}
+	}
+	cols := make([]column, len(emit))
 	for i, f := range emit {
-		cols[i] = visibleColumnFor(f, wide)
+		cols[i] = columnFor(f, wide)
 	}
 	return cols
 }
 
-func visibleColumnFor(f emitField, wide bool) table.Column {
+func columnFor(f emitField, wide bool) column {
 	switch f {
 	case emitStatus:
 		if wide {
-			return table.NewColumn(colStatus, "Status", 14)
+			return column{f, "Status", 14}
 		}
-		return table.NewColumn(colStatus, "St", 4)
+		return column{f, "St", 4}
 	case emitTitle:
-		return table.NewFlexColumn(colTitle, "Title", 3)
+		return column{f, "Title", 0}
 	case emitProgress:
-		return table.NewColumn(colProgress, "Ep", 6)
+		return column{f, "Ep", 6}
 	case emitRating:
-		return table.NewColumn(colRating, "Rating", 8)
+		return column{f, "Rating", 8}
 	case emitLast:
-		return table.NewColumn(colLast, "Last", 12)
+		return column{f, "Last", 12}
 	case emitStarted:
-		return table.NewColumn(colStarted, "Started", 12)
+		return column{f, "Started", 12}
 	case emitRewatch:
-		return table.NewColumn(colRewatch, "RW", 4)
+		return column{f, "RW", 4}
 	case emitNotes:
-		return table.NewColumn(colNotes, "Notes", 24)
+		return column{f, "Notes", 24}
 	}
 	panic("unreachable: invalid emitField " + f) // validated by parseEmitFields
 }
 
-// searchRow is the table's filter func: a case-insensitive fuzzy match of
-// every space-separated token against the row's title and notes, whether or
-// not those columns are shown. A token starting with ' must match literally.
-func searchRow(input table.FilterFuncInput) bool {
-	title, _ := input.Row.Data[colTitle].(string)
-	notes, _ := input.Row.Data[colNotes].(string)
-	haystack := strings.ToLower(title + " " + notes)
-	for _, token := range strings.Fields(strings.ToLower(input.Filter)) {
+// cell returns a's text and style for column f.
+func cell(a Anime, f emitField, wide bool) (string, tcell.Style) {
+	switch f {
+	case emitStatus:
+		st := tcell.StyleDefault.Foreground(a.Status.Color())
+		if wide {
+			return a.Status.String(), st
+		}
+		return a.Status.Symbol(), st
+	case emitTitle:
+		return a.Title, tcell.StyleDefault
+	case emitProgress:
+		return progressLabel(a.Progress), tcell.StyleDefault
+	case emitRating:
+		return ratingLabel(a.Rating), tcell.StyleDefault
+	case emitLast:
+		return dateLabel(a.LastWatch()), tcell.StyleDefault
+	case emitStarted:
+		return dateLabel(a.StartedAt()), tcell.StyleDefault
+	case emitRewatch:
+		return strconv.Itoa(a.TotalRewatch()), tcell.StyleDefault
+	case emitNotes:
+		return a.NotesText(), tcell.StyleDefault
+	}
+	return "", tcell.StyleDefault
+}
+
+// matchSearch is a case-insensitive fuzzy match of every space-separated
+// token of filter against a's title and notes, whether or not those columns
+// are shown. A token starting with ' must match literally.
+func matchSearch(a Anime, filter string) bool {
+	haystack := strings.ToLower(a.Title + " " + a.NotesText())
+	for _, token := range strings.Fields(strings.ToLower(filter)) {
 		if literal, ok := strings.CutPrefix(token, "'"); ok && literal != "" {
 			if !strings.Contains(haystack, literal) {
 				return false
@@ -172,11 +166,17 @@ func statusPointers() []*Status {
 }
 
 type listModel struct {
-	table       table.Model
-	entries     []Anime
+	entries []Anime // after status filter, airing filter and sort
+	visible []Anime // entries matching the search
+	cursor  int     // index into visible
+
+	search    input
+	searching bool // search input has focus
+
 	filterIndex int
 	sortIndex   int
 	width       int
+	pageSize    int
 	// dates toggles the Ep/Rating columns for Last/Started/RW (watch
 	// history), so that info is visible without opening Edit. See "v".
 	dates bool
@@ -189,101 +189,60 @@ type listModel struct {
 	emitFields []emitField
 }
 
-func newListModel(s *Store) listModel {
-	// Only esc should blur the filter input. The library's default also
-	// blurs on enter, which is disastrous here: the instant the filter box
-	// loses focus, our own global shortcuts (a/e/d/p/space/f) start
-	// consuming keystrokes again, so a stray letter typed right after
-	// "confirming" a search with enter (e.g. "a" while still typing) opens
-	// the add form instead of continuing the search.
-	keyMap := table.DefaultKeyMap()
-	keyMap.FilterBlur = key.NewBinding(
-		key.WithKeys("esc"),
-		key.WithHelp("esc", "unfocus"),
-	)
-	// The library defaults h/l to page up/down, which steals the standard
-	// vim left/right keys for something they don't do here (there's nothing
-	// to scroll horizontally) and makes single-row movement with j/k feel
-	// broken by comparison. Free h/l for full-page scroll (ctrl+b/ctrl+f);
-	// ctrl+u/ctrl+d are handled separately in updateList since the library
-	// has no notion of a half-page jump, and its "G"/pageLast lands on the
-	// first row of the last page rather than the true last row, so that's
-	// handled by hand too.
-	keyMap.PageDown = key.NewBinding(
-		key.WithKeys("right", "pgdown", "ctrl+f"),
-		key.WithHelp("ctrl+f", "page down"),
-	)
-	keyMap.PageUp = key.NewBinding(
-		key.WithKeys("left", "pgup", "ctrl+b"),
-		key.WithHelp("ctrl+b", "page up"),
-	)
-	// Disable the library's own "G"/end binding entirely; handled by hand
-	// below so it lands on the true last row instead of the last page's first.
-	keyMap.PageLast = key.NewBinding()
-
-	t := table.New(columnsFor(false, false, nil)).
-		WithBaseStyle(lipgloss.NewStyle().Padding(0, 1)).
-		HeaderStyle(tableHeaderStyle).
-		HighlightStyle(tableHighlightStyle).
-		Focused(true).
-		WithPageSize(20).
-		WithFilterFunc(searchRow).
-		Filtered(true).
-		WithKeyMap(keyMap)
-
-	m := listModel{table: t}
-	return m.reload(s)
-}
-
-func (m listModel) reload(s *Store) listModel {
-	entries := s.Entries(statusFilters[m.filterIndex])
-	if m.hideRecentAiring {
+func (l *listModel) reload(s *Store) {
+	entries := s.Entries(statusFilters[l.filterIndex])
+	if l.hideRecentAiring {
 		now := time.Now()
 		entries = slices.DeleteFunc(entries, func(a Anime) bool {
 			return a.RecentlyWatchedWhileAiring(now)
 		})
 	}
-	m.entries = sortEntries(entries, sortOptions[m.sortIndex].key)
-	return m.rebuild()
+	l.entries = sortEntries(entries, sortOptions[l.sortIndex].key)
+	l.applySearch()
 }
 
-// rebuild recomputes columns and rows from the current width/dates display
-// state. Called after anything that could change what should be on screen:
-// a reload, a resize crossing the wide/narrow threshold, or toggling "v".
-func (m listModel) rebuild() listModel {
-	wide := m.width >= narrowWidthThreshold
-	m.table = m.table.WithColumns(columnsFor(wide, m.dates, m.emitFields)).WithRows(rowsFor(m.entries, wide))
-	return m
-}
-
-// rowsFor fills in every column's data regardless of which are actually
-// shown — cheap to compute, and simpler than tracking which subset the
-// current column layout (default, dates, or a custom -emit list) needs.
-func rowsFor(entries []Anime, wide bool) []table.Row {
-	rows := make([]table.Row, len(entries))
-	for i, a := range entries {
-		statusLabel := a.Status.Symbol()
-		if wide {
-			statusLabel = a.Status.String()
+func (l *listModel) applySearch() {
+	filter := l.search.value()
+	l.visible = l.visible[:0]
+	for _, a := range l.entries {
+		if matchSearch(a, filter) {
+			l.visible = append(l.visible, a)
 		}
-		data := table.RowData{
-			colStatus:   table.NewStyledCell(statusLabel, lipgloss.NewStyle().Foreground(a.Status.Color())),
-			colTitle:    a.Title,
-			colNotes:    a.NotesText(),
-			colProgress: progressLabel(a.Progress),
-			colRating:   ratingLabel(a.Rating),
-			colLast:     dateLabel(a.LastWatch()),
-			colStarted:  dateLabel(a.StartedAt()),
-			colRewatch:  strconv.Itoa(a.TotalRewatch()),
-		}
-		rows[i] = table.NewRow(data)
 	}
-	return rows
+	l.moveTo(l.cursor)
 }
 
-// halfPage returns half the table's current page size, at least 1 row.
-func halfPage(t table.Model) int {
-	return max(1, t.PageSize()/2)
+// moveTo puts the cursor on row i, clamped to the visible rows.
+func (l *listModel) moveTo(i int) {
+	l.cursor = max(0, min(i, len(l.visible)-1))
+}
+
+// listChromeRows is how many screen rows the list view uses besides table
+// rows: the header line, the table's top border, column header and
+// separator, its footer separator, footer and bottom border, the help line,
+// and one line for a status message, error or confirmation prompt.
+const listChromeRows = 9
+
+func (l *listModel) resize(width, height int) {
+	l.width = width
+	l.pageSize = max(1, height-listChromeRows)
+}
+
+func (l listModel) selected() (Anime, bool) {
+	if l.cursor < len(l.visible) {
+		return l.visible[l.cursor], true
+	}
+	return Anime{}, false
+}
+
+// highlight moves the cursor to the visible row for title, if there is one.
+func (l *listModel) highlight(title string) {
+	for i, a := range l.visible {
+		if title != "" && strings.EqualFold(a.Title, title) {
+			l.cursor = i
+			return
+		}
+	}
 }
 
 func progressLabel(p *int) string {
@@ -307,243 +266,215 @@ func dateLabel(t *time.Time) string {
 	return t.Format(DateDisplayFormat)
 }
 
-// listChromeRows is how many screen rows the list view uses besides table
-// rows: the header line, the table's top border, column header and
-// separator, its footer separator, footer and bottom border, the help line,
-// and one line for a status message, error or confirmation prompt.
-const listChromeRows = 9
-
-func (m listModel) resize(width, height int) listModel {
-	m.width = width
-	m.table = m.table.WithTargetWidth(width).WithPageSize(max(1, height-listChromeRows))
-	// entries is nil on the very first resize (before any reload), which is
-	// fine: reload() runs right after and rebuilds anyway.
-	if m.entries != nil {
-		m = m.rebuild()
-	}
-	return m
-}
-
-// selected returns the Anime behind the row currently highlighted on screen.
-// It must look the row up by title rather than by GetHighlightedRowIndex,
-// since that index is into the table's filtered/sorted view (GetVisibleRows),
-// not into m.entries' insertion order.
-func (m listModel) selected() (Anime, bool) {
-	row := m.table.HighlightedRow()
-	title, ok := row.Data[colTitle].(string)
-	if !ok {
-		return Anime{}, false
-	}
-	for _, a := range m.entries {
-		if a.Title == title {
-			return a, true
-		}
-	}
-	return Anime{}, false
-}
-
-// highlight moves the cursor to the visible row for title, if there is one.
-// Otherwise it only clamps the cursor to the visible rows, which the table
-// itself doesn't do when a search is active.
-func (m listModel) highlight(title string) listModel {
-	rows := m.table.GetVisibleRows()
-	for i, row := range rows {
-		if t, _ := row.Data[colTitle].(string); title != "" && strings.EqualFold(t, title) {
-			m.table = m.table.WithHighlightedRow(i)
-			return m
-		}
-	}
-	m.table = m.table.WithHighlightedRow(m.table.GetHighlightedRowIndex())
-	return m
-}
-
-func (m listModel) View() string {
+func (l listModel) headerLine() line {
 	filterLabel := "all"
-	if s := statusFilters[m.filterIndex]; s != nil {
+	if s := statusFilters[l.filterIndex]; s != nil {
 		filterLabel = s.String()
 	}
-	header := titleStyle.Render("anitui") + dimStyle.Render("  filter: "+filterLabel)
-	if m.hideRecentAiring {
-		header += dimStyle.Render("  hiding recent airing")
+	h := line{{titleStyle, "anitui"}, {dimStyle, "  filter: " + filterLabel}}
+	if l.hideRecentAiring {
+		h = append(h, seg{dimStyle, "  hiding recent airing"})
 	}
 	switch {
-	case len(m.entries) > 0:
-		header += dimStyle.Render(fmt.Sprintf("  %d entries", len(m.entries)))
-	case m.hideRecentAiring:
-		header += fieldLabelStyle.Render("  nothing to show — r to show recent airing, f to change filter")
-	case m.filterIndex != 0:
-		header += fieldLabelStyle.Render("  nothing to show — f to change filter")
+	case len(l.entries) > 0:
+		h = append(h, seg{dimStyle, fmt.Sprintf("  %d entries", len(l.entries))})
+	case l.hideRecentAiring:
+		h = append(h, seg{fieldLabelStyle, "  nothing to show — r to show recent airing, f to change filter"})
+	case l.filterIndex != 0:
+		h = append(h, seg{fieldLabelStyle, "  nothing to show — f to change filter"})
 	default:
-		header += fieldLabelStyle.Render("  no entries yet — press a to add one")
+		h = append(h, seg{fieldLabelStyle, "  no entries yet — press a to add one"})
 	}
+	return h
+}
+
+// drawList draws the header, table and help line, returning the row after.
+func (m *Model) drawList() int {
+	l := &m.list
+	wide := l.width >= narrowWidthThreshold
+	cols := columnsFor(wide, l.dates, l.emitFields)
+
+	widths := make([]int, len(cols))
+	flex := l.width - len(cols) - 1
+	for i, c := range cols {
+		widths[i] = c.width
+		flex -= c.width
+	}
+	for i, c := range cols {
+		if c.width == 0 {
+			widths[i] = max(1, flex)
+		}
+	}
+	inner := len(cols) - 1
+	for _, w := range widths {
+		inner += w
+	}
+
+	border := func(y int, left, mid, right string) {
+		var sb strings.Builder
+		sb.WriteString(left)
+		for i, w := range widths {
+			if i > 0 {
+				sb.WriteString(mid)
+			}
+			sb.WriteString(strings.Repeat("━", w))
+		}
+		sb.WriteString(right)
+		m.put(0, y, m.width, tcell.StyleDefault, sb.String())
+	}
+	row := func(y int, rowStyle *tcell.Style, text func(i int) (string, tcell.Style)) {
+		x := m.put(0, y, m.width, tcell.StyleDefault, "┃")
+		for i, w := range widths {
+			if i > 0 {
+				x = m.put(x, y, m.width, tcell.StyleDefault, "┃")
+			}
+			s, st := text(i)
+			if rowStyle != nil {
+				st = *rowStyle
+			}
+			s = displaywidth.TruncateString(s, w, "…")
+			s += strings.Repeat(" ", w-displaywidth.String(s))
+			x = m.put(x, y, m.width, st, s)
+		}
+		m.put(x, y, m.width, tcell.StyleDefault, "┃")
+	}
+
+	m.drawLines(0, 0, []line{l.headerLine()})
+	border(1, "┏", "┳", "┓")
+	row(2, &tableHeaderStyle, func(i int) (string, tcell.Style) { return cols[i].title, tcell.StyleDefault })
+	border(3, "┣", "╋", "┫")
+
+	y := 4
+	start := l.cursor / l.pageSize * l.pageSize
+	for i := start; i < min(len(l.visible), start+l.pageSize); i++ {
+		var rowStyle *tcell.Style
+		if i == l.cursor {
+			rowStyle = &tableHighlightStyle
+		}
+		row(y, rowStyle, func(c int) (string, tcell.Style) { return cell(l.visible[i], cols[c].field, wide) })
+		y++
+	}
+	border(y, "┣", "┻", "┫")
+
+	pages := max(1, (len(l.visible)+l.pageSize-1)/l.pageSize)
+	footer := line{{tcell.StyleDefault, fmt.Sprintf("  %d/%d ", start/l.pageSize+1, pages)}}
+	if l.searching || len(l.search.text) > 0 {
+		footer = append(append(line{{tcell.StyleDefault, "/"}}, l.search.segs(tcell.StyleDefault, l.searching)...), footer...)
+	}
+	m.put(0, y+1, m.width, tcell.StyleDefault, "┃"+strings.Repeat(" ", inner)+"┃")
+	m.drawLinesIn(max(1, inner+1-footer.width()), y+1, inner+1, []line{footer})
+	m.put(0, y+2, m.width, tcell.StyleDefault, "┗"+strings.Repeat("━", inner)+"┛")
+
 	// Kept to one line even on narrow terminals: a wrapped help line throws
 	// off the page-size math in resize, which assumes a fixed number of
 	// chrome rows. The full list lives in the "?" popup.
 	helpText := "a add  e edit  d delete  p play  space status  f filter  s sort  / search  ? help  q quit"
-	if m.width > 0 && m.width < narrowWidthThreshold {
+	if l.width < narrowWidthThreshold {
 		helpText = "a add  e edit  p play  / search  ? help  q quit"
 	}
-	help := helpStyle.Render(helpText)
-	return header + "\n" + m.table.View() + "\n" + help
+	return m.drawLines(0, y+3, []line{{{helpStyle, helpText}}})
 }
 
-func (m Model) updateList(msg tea.Msg) (tea.Model, tea.Cmd) {
+func (m *Model) updateList(k string) {
 	m.status, m.err = "", nil
+	l := &m.list
 
-	if keyMsg, ok := msg.(tea.KeyPressMsg); ok && m.list.table.GetIsFilterInputFocused() && keyMsg.String() == "enter" {
-		// Confirm the filter without going through the library's own
-		// FilterBlur binding (see newListModel for why that's esc-only):
-		// this blurs directly, in the same update as the keystroke, so
-		// there's no gap where a stray subsequent key could be picked up
-		// as a global shortcut before the blur takes effect.
-		m.list.table = m.list.table.WithFilterInputValue(m.list.table.GetCurrentFilter())
-		return m, nil
+	if l.searching {
+		switch k {
+		case "enter", "esc":
+			l.searching = false
+		default:
+			before := l.search.value()
+			if l.search.handle(k) && l.search.value() != before {
+				l.cursor = 0
+				l.applySearch()
+			}
+		}
+		return
 	}
 
-	if keyMsg, ok := msg.(tea.KeyPressMsg); ok && !m.list.table.GetIsFilterInputFocused() {
-		switch keyMsg.String() {
-		case "q":
-			return m, tea.Quit
-		case "a":
+	switch k {
+	case "q":
+		m.quit = true
+	case "a":
+		m.mode = modeForm
+		m.form = newForm(m.store.DefaultEntry(), true)
+	case "enter", "e":
+		if entry, ok := l.selected(); ok {
 			m.mode = modeForm
-			m.form = newAddForm(m.store.DefaultEntry())
-			return m, m.form.init()
-		case "enter", "e":
-			if entry, ok := m.list.selected(); ok {
-				m.mode = modeForm
-				m.form = newEditForm(entry)
-				return m, m.form.init()
-			}
-			return m, nil
-		case "d":
-			if entry, ok := m.list.selected(); ok {
-				m.mode = modeConfirmDelete
-				m.confirmTitle = entry.Title
-			}
-			return m, nil
-		case "p":
-			if entry, ok := m.list.selected(); ok {
-				m.mode = modePlayPrompt
-				m.play = newPlayPromptModel(entry)
-				return m, m.play.init()
-			}
-			return m, nil
-		case "space":
-			if entry, ok := m.list.selected(); ok {
-				m.mode = modeSelectStatus
-				m.selectStatus = newSelectStatusModel(entry)
-			}
-			return m, nil
-		case "f":
-			m.mode = modeFilterStatus
-			m.filterStatus = newFilterStatusModel(m.list.filterIndex)
-			return m, nil
-		case "v":
-			m.list.dates = !m.list.dates
-			m.list = m.list.rebuild()
-			return m, nil
-		case "r":
-			m.list.hideRecentAiring = !m.list.hideRecentAiring
-			m.refreshList()
-			return m, nil
-		case "i":
-			if entry, ok := m.list.selected(); ok {
-				m.mode = modeInfo
-				m.info = entry
-			}
-			return m, nil
-		case "s":
-			m.mode = modeSort
-			m.sort = newSortModel(m.list.sortIndex)
-			return m, nil
-		case "t":
-			m.mode = modeStats
-			return m, nil
-		case "?":
-			m.mode = modeHelp
-			return m, nil
-		case "u":
-			undone, err := m.store.Undo()
-			if err != nil {
-				m.err = fmt.Errorf("undo: %w", err)
-				return m, nil
-			}
-			if undone {
-				m.status = "undone"
-				m.refreshList()
-			} else {
-				m.status = "nothing to undo"
-			}
-			return m, nil
-		case "G":
-			last := len(m.list.table.GetVisibleRows()) - 1
-			m.list.table = m.list.table.WithHighlightedRow(last)
-			return m, nil
-		case "ctrl+d":
-			m.list.table = m.list.table.WithHighlightedRow(m.list.table.GetHighlightedRowIndex() + halfPage(m.list.table))
-			return m, nil
-		case "ctrl+u":
-			m.list.table = m.list.table.WithHighlightedRow(m.list.table.GetHighlightedRowIndex() - halfPage(m.list.table))
-			return m, nil
+			m.form = newForm(entry, false)
 		}
-	}
-
-	tm, cmd := m.list.table.Update(msg)
-	m.list.table = tm
-	return m, cmd
-}
-
-func (m Model) updateConfirmDelete(msg tea.Msg) (tea.Model, tea.Cmd) {
-	keyMsg, ok := msg.(tea.KeyPressMsg)
-	if !ok {
-		return m, nil
-	}
-	switch keyMsg.String() {
-	case "y":
-		if err := m.store.Delete(m.confirmTitle); err != nil {
-			m.err = fmt.Errorf("delete: %w", err)
-		} else {
-			m.status = "deleted " + m.confirmTitle
-			m.refreshList()
+	case "d":
+		if entry, ok := l.selected(); ok {
+			m.mode = modeConfirmDelete
+			m.confirmTitle = entry.Title
 		}
-		m.mode = modeList
-		return m, nil
-	case "n", "esc":
-		m.mode = modeList
-		return m, nil
+	case "p":
+		if entry, ok := l.selected(); ok {
+			m.mode = modePlayPrompt
+			m.play = newPlayPromptModel(entry)
+		}
+	case "space":
+		if entry, ok := l.selected(); ok {
+			m.mode = modeSelectStatus
+			m.selectStatus = newSelectStatusModel(entry)
+		}
+	case "f":
+		m.mode = modeFilterStatus
+		m.filterStatus = filterStatusModel{cursor: l.filterIndex}
+	case "v":
+		l.dates = !l.dates
+	case "r":
+		l.hideRecentAiring = !l.hideRecentAiring
+		m.refreshList()
+	case "i":
+		if entry, ok := l.selected(); ok {
+			m.mode = modeInfo
+			m.info = entry
+		}
+	case "s":
+		m.mode = modeSort
+		m.sort = sortModel{cursor: l.sortIndex}
+	case "t":
+		m.mode = modeStats
+	case "?":
+		m.mode = modeHelp
+	case "u":
+		undone, err := m.store.Undo()
+		switch {
+		case err != nil:
+			m.err = fmt.Errorf("undo: %w", err)
+		case undone:
+			m.status = "undone"
+			m.refreshList()
+		default:
+			m.status = "nothing to undo"
+		}
+	case "/":
+		l.searching = true
+	case "esc":
+		l.search.set("")
+		l.applySearch()
+	case "j", "down":
+		if l.cursor++; l.cursor >= len(l.visible) {
+			l.cursor = 0
+		}
+	case "k", "up":
+		if l.cursor--; l.cursor < 0 {
+			l.cursor = len(l.visible) - 1
+		}
+		l.moveTo(l.cursor)
+	case "ctrl+d":
+		l.moveTo(l.cursor + max(1, l.pageSize/2))
+	case "ctrl+u":
+		l.moveTo(l.cursor - max(1, l.pageSize/2))
+	case "right", "pgdown", "ctrl+f":
+		l.moveTo(min(len(l.visible)-1, (l.cursor/l.pageSize+1)*l.pageSize))
+	case "left", "pgup", "ctrl+b":
+		l.moveTo((l.cursor/l.pageSize - 1) * l.pageSize)
+	case "g", "home":
+		l.moveTo(0)
+	case "G", "end":
+		l.moveTo(len(l.visible) - 1)
 	}
-	return m, nil
-}
-
-// updateConfirmQuit handles the "discard unsaved form changes and quit?"
-// prompt raised when ctrl+c is pressed on a dirty form (see form.go dirty).
-func (m Model) updateConfirmQuit(msg tea.Msg) (tea.Model, tea.Cmd) {
-	keyMsg, ok := msg.(tea.KeyPressMsg)
-	if !ok {
-		return m, nil
-	}
-	switch keyMsg.String() {
-	case "y":
-		return m, tea.Quit
-	case "n", "esc":
-		m.mode = modeForm
-		return m, nil
-	}
-	return m, nil
-}
-
-// updateConfirmDiscard handles the "discard unsaved form changes?" prompt
-// raised when esc is pressed on a dirty form.
-func (m Model) updateConfirmDiscard(msg tea.Msg) (tea.Model, tea.Cmd) {
-	keyMsg, ok := msg.(tea.KeyPressMsg)
-	if !ok {
-		return m, nil
-	}
-	switch keyMsg.String() {
-	case "y":
-		m.mode = modeList
-	case "n", "esc":
-		m.mode = modeForm
-	}
-	return m, nil
 }
