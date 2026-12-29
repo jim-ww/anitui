@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -247,7 +248,7 @@ func (f formModel) build() (Anime, error) {
 		a.Rating = nil
 	} else {
 		r, err := strconv.ParseFloat(ratingStr, 32)
-		if err != nil || r < 0 {
+		if err != nil || r < 0 || math.IsNaN(r) || math.IsInf(r, 0) {
 			return Anime{}, fieldError{FieldRating, fmt.Errorf("rating must be a number ≥ 0, not %q", ratingStr)}
 		}
 		rating := float32(r)
