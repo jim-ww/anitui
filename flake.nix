@@ -20,7 +20,7 @@
       {
         packages.default = pkgs.buildGoModule {
           pname = "anitui";
-          version = "2.0.0";
+          version = "2.0.1";
           src = ./.;
           proxyVendor = true;
           vendorHash = "sha256-KW8JXdgkXWHunIFiGE1v16S68iI9T3XXw6msZpMUwME=";
