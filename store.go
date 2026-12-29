@@ -188,8 +188,9 @@ func (s *Store) load() error {
 	if len(records) == 0 {
 		return nil
 	}
-	// Skip the header row.
-	records = records[1:]
+	if isHeader(records[0]) {
+		records = records[1:]
+	}
 
 	entries := make([]Anime, 0, len(records))
 	for _, record := range records {
@@ -201,6 +202,17 @@ func (s *Store) load() error {
 	}
 	s.entries = entries
 	return nil
+}
+
+// isHeader reports whether record is the header row rather than an entry, so
+// that a file without one doesn't lose its first entry.
+func isHeader(record []string) bool {
+	if len(record) != len(header) {
+		return false
+	}
+	title := strings.TrimPrefix(record[0], "\ufeff") // added by some spreadsheet apps
+	return strings.EqualFold(strings.TrimSpace(title), header[0]) &&
+		strings.EqualFold(strings.TrimSpace(record[2]), header[2])
 }
 
 func parseRecord(record []string) (Anime, error) {

@@ -277,3 +277,27 @@ func TestSaveThroughSymlink(t *testing.T) {
 		t.Errorf("target has %d entries, want 1", n)
 	}
 }
+
+func TestLoadHeader(t *testing.T) {
+	const row = "X,1,watching,,,\n"
+	columns := "title,progress,status,watch_sessions,rating,notes\n"
+	for name, content := range map[string]string{
+		"with header":    columns + row,
+		"with BOM":       "\ufeff" + columns + row,
+		"without header": row,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "anime.csv")
+			if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			s, err := OpenStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := s.Entries(nil); len(got) != 1 || got[0].Title != "X" {
+				t.Errorf("entries = %v, want just X", got)
+			}
+		})
+	}
+}
