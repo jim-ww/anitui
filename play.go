@@ -46,13 +46,17 @@ func stepEpisode(in *input, delta int) {
 }
 
 // recordEpisode marks episode ep of title as watched today, moving a
-// planned or paused entry to watching.
+// planned or paused entry to watching. Going back to an earlier episode
+// keeps the progress already made, except on a rewatch.
 func (m *Model) recordEpisode(title string, ep int) error {
 	entry, err := m.store.FindByTitle(title)
 	if err != nil {
 		return err
 	}
-	entry.Progress = &ep
+	rewatch := entry.Status == StatusCompleted || entry.Status == StatusRewatching
+	if rewatch || entry.Progress == nil || ep > *entry.Progress {
+		entry.Progress = &ep
+	}
 	entry = entry.RecordWatch(time.Now())
 	if entry.Status == StatusPlanToWatch || entry.Status == StatusPaused {
 		entry.Status = StatusWatching
