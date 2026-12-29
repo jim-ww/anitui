@@ -23,6 +23,7 @@ const (
 	modeSort
 	modeStats
 	modePlayPrompt
+	modeWatchedPrompt
 	modeHelp
 )
 
@@ -37,6 +38,11 @@ type Model struct {
 	selectStatus selectStatusModel
 	sort         sortModel
 	play         playPromptModel
+
+	// finished holds watched prompts waiting for the user to be back in the
+	// list; watchedPrompt is the open one.
+	finished      []playPromptModel
+	watchedPrompt playPromptModel
 
 	confirmTitle string
 	status       string
@@ -138,6 +144,7 @@ func (m *Model) handle(ev tcell.Event) {
 	case *tcell.EventMouse:
 		m.handleMouse(ev)
 	}
+	m.promptWatched()
 }
 
 func (m *Model) handleKey(k string) {
@@ -166,6 +173,8 @@ func (m *Model) handleKey(k string) {
 		m.updateSort(k)
 	case modePlayPrompt:
 		m.updatePlayPrompt(k)
+	case modeWatchedPrompt:
+		m.updateWatchedPrompt(k)
 	case modeInfo, modeStats, modeHelp:
 		// Read-only popups: any key closes them.
 		m.mode = modeList
@@ -243,7 +252,9 @@ func (m *Model) draw() {
 	case modeStats:
 		m.popup("Stats", statsLines(m.store.Entries(nil)))
 	case modePlayPrompt:
-		m.popup("Play", m.play.lines())
+		m.popup("Play", m.play.lines("play", "cancel"))
+	case modeWatchedPrompt:
+		m.popup("Watched up to", m.watchedPrompt.lines("mark watched", "skip"))
 	case modeHelp:
 		m.popup("Keys", helpLines(m.width-8))
 	case modeInfo:

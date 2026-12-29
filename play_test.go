@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 )
@@ -48,4 +49,48 @@ func TestRecordEpisodeProgress(t *testing.T) {
 			wantProgress(t, m, "X", tt.want)
 		})
 	}
+}
+
+func TestWatchedPrompt(t *testing.T) {
+	newTest := func(t *testing.T) *Model {
+		return testModel(t, Anime{Title: "X", Progress: ptr(4), Status: StatusWatching})
+	}
+	t.Run("adjusted", func(t *testing.T) {
+		m := newTest(t)
+		m.handlePlayFinished("X", 5, nil)
+		wantProgress(t, m, "X", 4)
+		m.handleKey("right")
+		m.handleKey("right")
+		m.handleKey("enter")
+		wantProgress(t, m, "X", 7)
+	})
+	t.Run("skipped", func(t *testing.T) {
+		m := newTest(t)
+		m.handlePlayFinished("X", 5, nil)
+		m.handleKey("esc")
+		wantProgress(t, m, "X", 4)
+		if m.mode != modeList {
+			t.Errorf("mode = %v, want list", m.mode)
+		}
+	})
+	t.Run("failed", func(t *testing.T) {
+		m := newTest(t)
+		m.handlePlayFinished("X", 5, errors.New("exit status 1"))
+		if m.mode != modeList || m.err == nil {
+			t.Errorf("mode = %v, err = %v, want list with an error", m.mode, m.err)
+		}
+	})
+	t.Run("waits for the form", func(t *testing.T) {
+		m := newTest(t)
+		m.handleKey("e")
+		m.handlePlayFinished("X", 5, nil)
+		if m.mode != modeForm {
+			t.Fatalf("mode = %v, want form", m.mode)
+		}
+		m.handleKey("esc")
+		m.promptWatched()
+		if m.mode != modeWatchedPrompt {
+			t.Errorf("mode = %v, want watched prompt", m.mode)
+		}
+	})
 }

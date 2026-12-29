@@ -63,7 +63,7 @@ Playing an episode (`p`) shells out to [`ani-cli`](https://github.com/pystardust
 | `/` | fuzzy search title and notes (prefix a word with `'` for an exact match); `esc` clears |
 | `+` | mark the next episode watched today (planned/paused entries move to watching) |
 | `-` | step progress back one episode |
-| `p` | play an episode with `ani-cli` (suggests the next one); records progress and today's date |
+| `p` | play an episode with `ani-cli` (suggests the next one), then asks which episode you got to and records it with today's date |
 | `space` | set status |
 | `a` | add entry |
 | `enter`, `e` | edit entry |
