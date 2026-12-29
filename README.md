@@ -16,7 +16,7 @@ A terminal anime watch-list. Flat CSV storage, single static binary, no server.
 
 ### Go install
 
-    go install github.com/jim-ww/anitui@latest
+    go install github.com/jim-ww/anitui/v2@latest
 
 ### Run with Nix
 

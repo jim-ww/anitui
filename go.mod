@@ -1,4 +1,4 @@
-module codeberg.org/jim-ww/anitui
+module github.com/jim-ww/anitui/v2
 
 go 1.26.0
 
