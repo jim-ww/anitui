@@ -368,15 +368,37 @@ func (w *writer) close() error {
 	return w.lastErr
 }
 
+// resolveTarget returns the file that path refers to, following symlinks,
+// and its permissions. A path that doesn't exist yet is returned as is, with
+// mode 0.
+func resolveTarget(path string) (target string, mode os.FileMode, err error) {
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return path, 0, nil
+	}
+	target, err = filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", 0, err
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return "", 0, err
+	}
+	return target, info.Mode().Perm(), nil
+}
+
 // writeEntries atomically replaces the file at path with entries, keeping
-// the previous version as a backup.
+// the previous version as a backup. If path is a symlink, the file it points
+// to is replaced, not the link.
 func writeEntries(path string, entries []Anime) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("mkdir: %w", err)
 	}
+	target, mode, err := resolveTarget(path)
+	if err != nil {
+		return fmt.Errorf("resolve path: %w", err)
+	}
 
-	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	tmp, err := os.CreateTemp(filepath.Dir(target), filepath.Base(target)+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("create temp file: %w", err)
 	}
@@ -399,6 +421,12 @@ func writeEntries(path string, entries []Anime) error {
 		tmp.Close()
 		return fmt.Errorf("flush: %w", err)
 	}
+	if mode != 0 {
+		if err := tmp.Chmod(mode); err != nil {
+			tmp.Close()
+			return fmt.Errorf("set permissions: %w", err)
+		}
+	}
 	if err := tmp.Sync(); err != nil {
 		tmp.Close()
 		return fmt.Errorf("sync temp file: %w", err)
@@ -411,7 +439,7 @@ func writeEntries(path string, entries []Anime) error {
 		return fmt.Errorf("backup: %w", err)
 	}
 
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := os.Rename(tmpPath, target); err != nil {
 		return fmt.Errorf("replace file: %w", err)
 	}
 	return nil

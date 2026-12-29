@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -233,5 +234,46 @@ func TestWriteInBackgroundFlushesOnClose(t *testing.T) {
 	}
 	if got := len(reloaded.Entries(nil)); got != 50 {
 		t.Fatalf("reloaded %d entries, want 50", got)
+	}
+}
+
+func TestSaveThroughSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "real", "anime.csv")
+	link := filepath.Join(dir, "link.csv")
+	if err := os.Mkdir(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, nil, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip(err)
+	}
+
+	s, err := OpenStore(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add(Anime{Title: "X"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("link was replaced: %v, %v", info, err)
+	}
+	info, err := os.Lstat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o640 {
+		t.Errorf("mode = %o, want 640", got)
+	}
+	reopened, err := OpenStore(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(reopened.Entries(nil)); n != 1 {
+		t.Errorf("target has %d entries, want 1", n)
 	}
 }
