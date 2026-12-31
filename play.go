@@ -175,6 +175,7 @@ func (m *Model) playInline(title string, ep int) {
 	if rerr := m.scr.Resume(); rerr != nil && err == nil {
 		err = rerr
 	}
+	m.refresh() // the event loop was blocked while playing
 	m.handlePlayFinished(title, ep, err)
 }
 

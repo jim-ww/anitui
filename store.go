@@ -37,17 +37,21 @@ const (
 // Entries preserve file/insertion order (Add appends, Delete/Update never
 // reorder), so the file order is always "the order you added things in".
 type Store struct {
-	path         string
+	file         *dataFile
 	defaultEntry Anime
-	entries      []Anime
+	// entries is replaced on every change, never modified in place, since
+	// the background writer may still be reading an earlier version.
+	entries []Anime
 
-	// undo holds the entries snapshot from immediately before the last
-	// mutation, so a single Undo can revert it. nil means nothing to undo.
-	undo []Anime
+	// undo reverts the last change, if there is one to undo.
+	undo *undoStep
 
 	// w, if set, writes saves in the background (see WriteInBackground).
 	w *writer
 }
+
+// undoStep holds the entries from immediately before and after a change.
+type undoStep struct{ before, after []Anime }
 
 // Option configures defaults applied to newly Add-ed entries.
 type Option func(*Store)
@@ -63,13 +67,13 @@ func WithDefaultProgress(p int) Option {
 // OpenStore loads entries from path, creating no file until the first save.
 func OpenStore(path string, opts ...Option) (*Store, error) {
 	s := &Store{
-		path:         path,
+		file:         &dataFile{path: path},
 		defaultEntry: Anime{Status: StatusPlanToWatch},
 	}
 	for _, opt := range opts {
 		opt(s)
 	}
-	if err := s.load(); err != nil {
+	if _, err := s.Refresh(); err != nil {
 		return nil, fmt.Errorf("load %s: %w", path, err)
 	}
 	return s, nil
@@ -98,9 +102,7 @@ func (s *Store) Add(a Anime) (Anime, error) {
 	if _, _, found := s.findByTitle(a.Title); found {
 		return Anime{}, ErrTitleAlreadyExists
 	}
-	s.snapshotForUndo()
-	s.entries = append(s.entries, a)
-	return a, s.save()
+	return a, s.change(append(slices.Clone(s.entries), a))
 }
 
 // DefaultEntry returns a blank entry seeded with the store's configured
@@ -130,9 +132,9 @@ func (s *Store) Update(originalTitle string, updated Anime) (Anime, error) {
 	if _, j, found := s.findByTitle(updated.Title); found && j != i {
 		return Anime{}, ErrTitleAlreadyExists
 	}
-	s.snapshotForUndo()
-	s.entries[i] = updated
-	return updated, s.save()
+	entries := slices.Clone(s.entries)
+	entries[i] = updated
+	return updated, s.change(entries)
 }
 
 func (s *Store) Delete(title string) error {
@@ -140,25 +142,42 @@ func (s *Store) Delete(title string) error {
 	if !found {
 		return ErrTitleNotFound
 	}
-	s.snapshotForUndo()
-	s.entries = slices.Delete(s.entries, i, i+1)
+	return s.change(slices.Delete(slices.Clone(s.entries), i, i+1))
+}
+
+// change replaces entries with an edited copy, remembers how to undo that,
+// and saves.
+func (s *Store) change(entries []Anime) error {
+	s.undo = &undoStep{before: s.entries, after: entries}
+	s.entries = entries
 	return s.save()
 }
 
-func (s *Store) snapshotForUndo() {
-	s.undo = slices.Clone(s.entries)
-}
-
-// Undo reverts the last Add, Update, or Delete, restoring entries to how
-// they were immediately before it and saving. Only one level of undo is
-// kept; a second call with nothing left to undo is a no-op.
+// Undo reverts the last Add, Update, or Delete and saves, keeping changes
+// other instances made since. Only one level of undo is kept; a second call
+// with nothing left to undo is a no-op.
 func (s *Store) Undo() (bool, error) {
 	if s.undo == nil {
 		return false, nil
 	}
-	s.entries = s.undo
+	s.entries = mergeEntries(s.undo.after, s.undo.before, s.entries)
 	s.undo = nil
 	return true, s.save()
+}
+
+// Refresh picks up changes other instances made to the data file, keeping
+// any of our own that aren't saved yet. It reports whether entries changed.
+func (s *Store) Refresh() (bool, error) {
+	if s.w != nil && !s.w.idle() {
+		return false, nil // the file is about to change anyway
+	}
+	entries, err := s.file.refresh(s.entries)
+	if err != nil {
+		return false, err
+	}
+	changed := !equalEntries(entries, s.entries)
+	s.entries = entries
+	return changed, nil
 }
 
 func (s *Store) findByTitle(title string) (a Anime, idx int, found bool) {
@@ -171,22 +190,20 @@ func (s *Store) findByTitle(title string) (a Anime, idx int, found bool) {
 	return s.entries[i], i, true
 }
 
-func (s *Store) load() error {
-	f, err := os.Open(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+// readEntries parses the CSV file at path.
+func readEntries(path string) ([]Anime, error) {
+	f, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("open file: %w", err)
+		return nil, fmt.Errorf("open file: %w", err)
 	}
 	defer f.Close()
 
 	records, err := csv.NewReader(f).ReadAll()
 	if err != nil {
-		return fmt.Errorf("parse csv: %w", err)
+		return nil, fmt.Errorf("parse csv: %w", err)
 	}
 	if len(records) == 0 {
-		return nil
+		return nil, nil
 	}
 	if isHeader(records[0]) {
 		records = records[1:]
@@ -196,12 +213,11 @@ func (s *Store) load() error {
 	for _, record := range records {
 		a, err := parseRecord(record)
 		if err != nil {
-			return fmt.Errorf("invalid entry %v: %w", record, err)
+			return nil, fmt.Errorf("invalid entry %v: %w", record, err)
 		}
 		entries = append(entries, a)
 	}
-	s.entries = entries
-	return nil
+	return entries, nil
 }
 
 // isHeader reports whether record is the header row rather than an entry, so
@@ -283,20 +299,14 @@ func parseSessions(s string) ([][]time.Time, error) {
 	return sessions, nil
 }
 
-// save writes entries out without ever leaving the CSV file in a corrupted
-// or truncated state. It writes the full new content to a temp file in the
-// same directory, fsyncs it, backs up the existing file to path+".bak", and
-// only then atomically renames the temp file into place. A crash or disk
-// error at any point before the final rename leaves the original file (and
-// its .bak) untouched.
 // save persists entries: right away, or via the background writer if one
 // is running.
 func (s *Store) save() error {
 	if s.w != nil {
-		s.w.submit(slices.Clone(s.entries))
+		s.w.submit(s.entries)
 		return nil
 	}
-	return writeEntries(s.path, s.entries)
+	return s.file.write(s.entries)
 }
 
 // WriteInBackground makes saves return immediately, with the file written
@@ -304,7 +314,7 @@ func (s *Store) save() error {
 // write fails. Saves queued while a write is in progress are coalesced into
 // one write of the latest entries. Close must be called to flush.
 func (s *Store) WriteInBackground(onErr func(error)) {
-	s.w = newWriter(s.path, onErr)
+	s.w = newWriter(s.file, onErr)
 }
 
 // Close waits for any pending background write and stops the writer,
@@ -318,22 +328,24 @@ func (s *Store) Close() error {
 	return err
 }
 
-// writer serializes background writes of entry snapshots to path.
+// writer serializes background writes of entry snapshots to file, which only
+// its goroutine may use unless idle.
 type writer struct {
-	path  string
+	file  *dataFile
 	onErr func(error)
 
 	mu      sync.Mutex
 	pending []Anime
 	queued  bool
+	writing bool
 	lastErr error
 
 	wake chan struct{}
 	done chan struct{}
 }
 
-func newWriter(path string, onErr func(error)) *writer {
-	w := &writer{path: path, onErr: onErr, wake: make(chan struct{}, 1), done: make(chan struct{})}
+func newWriter(file *dataFile, onErr func(error)) *writer {
+	w := &writer{file: file, onErr: onErr, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	go w.loop()
 	return w
 }
@@ -348,6 +360,13 @@ func (w *writer) submit(entries []Anime) {
 	}
 }
 
+// idle reports whether nothing is being written or waiting to be.
+func (w *writer) idle() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return !w.queued && !w.writing
+}
+
 func (w *writer) loop() {
 	defer close(w.done)
 	for range w.wake {
@@ -360,14 +379,14 @@ func (w *writer) loop() {
 func (w *writer) flush() {
 	w.mu.Lock()
 	entries, queued := w.pending, w.queued
-	w.pending, w.queued = nil, false
+	w.pending, w.queued, w.writing = nil, false, queued
 	w.mu.Unlock()
 	if !queued {
 		return
 	}
-	err := writeEntries(w.path, entries)
+	err := w.file.write(entries)
 	w.mu.Lock()
-	w.lastErr = err
+	w.lastErr, w.writing = err, false
 	w.mu.Unlock()
 	if err != nil && w.onErr != nil {
 		w.onErr(err)

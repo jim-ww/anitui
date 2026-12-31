@@ -46,7 +46,7 @@ go build -o anitui .
 ```
 
 `-dataPath` defaults to `$XDG_DATA_HOME/anitui/anime.csv` (or the OS equivalent).
-Only one instance can run against a given data file at a time.
+Several instances can share a data file: writes take turns using a lock file (`<path>.lock`), and each instance picks up the changes of the others. If two change the same entry at once, the last save wins.
 
 Playing an episode (`p`) shells out to [`ani-cli`](https://github.com/pystardust/ani-cli), which must be on `$PATH`.
 

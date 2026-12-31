@@ -84,6 +84,10 @@ func newModel(s *Store, filterIndex, sortIndex int, dates, hideRecentAiring bool
 // report keys unambiguously. Local terminals send a sequence in one write.
 const escapeTimeout = 20 * time.Millisecond
 
+// refreshInterval is how often the data file is checked for changes made by
+// other instances.
+const refreshInterval = time.Second
+
 // saveFailedEvent reports a failed background write of the data file.
 type saveFailedEvent struct {
 	tcell.EventTime
@@ -121,11 +125,33 @@ func (m *Model) run() (err error) {
 	}()
 
 	m.width, m.height = scr.Size()
+	refresh := time.NewTicker(refreshInterval)
+	defer refresh.Stop()
 	for !m.quit {
 		m.draw()
-		m.handle(<-scr.EventQ())
+		select {
+		case ev := <-scr.EventQ():
+			m.handle(ev)
+		case <-refresh.C:
+			m.refresh()
+		}
 	}
 	return nil
+}
+
+// refresh shows changes other instances made to the data file. An open form
+// is left alone, as it edits the entry as it was when opened.
+func (m *Model) refresh() {
+	switch m.mode {
+	case modeForm, modeConfirmQuit, modeConfirmDiscard:
+		return
+	}
+	changed, err := m.store.Refresh()
+	if err != nil {
+		m.err = fmt.Errorf("reload: %w", err)
+	} else if changed {
+		m.refreshList()
+	}
 }
 
 func (m *Model) handle(ev tcell.Event) {
